@@ -1,0 +1,451 @@
+/* Watchlog: films, shows and anime tracker. Data from TMDB, lists stored in Supabase. */
+(() => {
+'use strict';
+const C = window.WATCHLOG_CONFIG || {};
+const TM = 'https://api.themoviedb.org/3', IMG = 'https://image.tmdb.org/t/p/';
+const KIND = { film: 'Film', show: 'Show', anime: 'Anime' };
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+const fmtDate = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+
+const hasTmdb = !!(C.TMDB_API_KEY || '').trim();
+const hasSb = !!(C.SUPABASE_URL || '').trim() && !!(C.SUPABASE_KEY || '').trim() && !!window.supabase;
+const sb = hasSb ? window.supabase.createClient(C.SUPABASE_URL.trim(), C.SUPABASE_KEY.trim()) : null;
+
+let user = null, mine = {}, loaded = false;
+let view = 'home', cur = null, authMode = null;
+const disc = { k: 'film', sort: 'popular', page: 0, pages: 1, items: [], q: '', busy: false, token: 0 };
+const lf = { k: 'all', st: 'all', sort: 'recent' };
+const up = { loaded: false, film: [], show: [], anime: [] };
+const lite = {};   // key -> light info from list results
+const metaCache = {}; // key -> full meta from details
+const extra = {};  // key -> {overview, vote}
+
+/* ---------- TMDB ---------- */
+const tmCache = new Map();
+function tm(path, params = {}) {
+  const key = C.TMDB_API_KEY.trim(), bearer = key.length > 60;
+  const u = new URL(TM + path);
+  Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
+  if (!bearer) u.searchParams.set('api_key', key);
+  const url = u.toString();
+  if (!tmCache.has(url)) {
+    tmCache.set(url, fetch(url, bearer ? { headers: { Authorization: 'Bearer ' + key } } : undefined)
+      .then(r => { if (!r.ok) throw new Error(r.status === 401 ? 'The TMDB key was rejected. Check it in config.js.' : 'TMDB did not answer (' + r.status + ').'); return r.json(); })
+      .catch(e => { tmCache.delete(url); throw e; }));
+  }
+  return tmCache.get(url);
+}
+const kindOf = (media, gids, lang) => (gids || []).includes(16) && lang === 'ja' ? 'anime' : media === 'movie' ? 'film' : 'show';
+const keyOf = (media, id) => media + '-' + id;
+function toLite(r, media) {
+  media = media || r.media_type;
+  if (media !== 'movie' && media !== 'tv') return null;
+  const date = r.release_date || r.first_air_date || '';
+  const o = { media, id: r.id, t: r.title || r.name || 'Untitled', p: r.poster_path || '', date, y: Number(date.slice(0, 4)) || 0,
+    k: kindOf(media, r.genre_ids, r.original_language), vote: r.vote_average || 0 };
+  lite[keyOf(media, r.id)] = o;
+  return o;
+}
+async function fetchMeta(media, id) {
+  const d = await tm('/' + media + '/' + id);
+  const k = kindOf(media, (d.genres || []).map(g => g.id), d.original_language);
+  const date = d.release_date || d.first_air_date || '';
+  const m = { t: d.title || d.name || 'Untitled', p: d.poster_path || '', k, y: Number(date.slice(0, 4)) || 0, date,
+    g: (d.genres || []).map(g => g.name).slice(0, 3), at: Date.now() };
+  if (media === 'movie') m.min = d.runtime || 0;
+  else {
+    m.s = (d.seasons || []).filter(s => s.season_number > 0 && s.episode_count > 0).map(s => ({ n: s.season_number, c: s.episode_count }));
+    m.em = (d.episode_run_time && d.episode_run_time[0]) || (d.last_episode_to_air && d.last_episode_to_air.runtime) || (k === 'anime' ? 24 : 45);
+    m.on = !!d.in_production || d.status === 'Returning Series';
+    const n = d.next_episode_to_air;
+    if (n && n.air_date) m.next = { d: n.air_date, s: n.season_number, e: n.episode_number };
+  }
+  const key = keyOf(media, id);
+  metaCache[key] = m;
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0 };
+  return m;
+}
+const metaOf = key => metaCache[key] || (mine[key] && mine[key].m) || null;
+
+/* ---------- derived ---------- */
+const isSeries = m => Array.isArray(m.s);
+const totalEps = m => m.s.reduce((a, s) => a + s.c, 0);
+const seasonEps = (e, n) => Number(e && e.s && e.s[n] && e.s[n].e) || 0;
+function seen(e, m) { if (!isSeries(m)) return e && e.w ? 1 : 0; let n = 0; m.s.forEach(s => { n += Math.min(s.c, seasonEps(e, s.n)); }); return n; }
+function prog(e, m) { if (!isSeries(m)) return seen(e, m); const t = totalEps(m); return t ? seen(e, m) / t : 0; }
+function stateOf(e, m) { const p = prog(e, m); return p >= 1 ? 'done' : p > 0 ? 'watching' : 'none'; }
+const minutes = (e, m) => isSeries(m) ? seen(e, m) * (m.em || 0) : (e && e.w ? (m.min || 0) : 0);
+function rating(e, m) {
+  if (!e) return 0; if (!isSeries(m)) return Number(e.r) || 0;
+  const rs = Object.values(e.s || {}).map(x => Number(x.r) || 0).filter(Boolean);
+  return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0;
+}
+const fmtR = r => r ? (Math.round(r * 10) / 10).toString() : '';
+function fmtTime(m) { m = Math.round(m); const h = Math.floor(m / 60); if (h >= 48) return Math.floor(h / 24) + 'd ' + (h % 24) + 'h'; return h + 'h ' + (m % 60) + 'm'; }
+function hue(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+function nextPos(e, m) { for (const s of m.s) { const n = seasonEps(e, s.n); if (n < s.c) return { n: s.n, e: n }; } return null; }
+const released = m => !m.date || m.date <= today();
+function entries() { return Object.entries(mine).map(([key, e]) => ({ key, e, m: e.m })).filter(x => x.m && x.m.t); }
+const split = key => { const i = key.indexOf('-'); return [key.slice(0, i), Number(key.slice(i + 1))]; };
+
+/* ---------- pieces ---------- */
+function poster(key, o, sm) {
+  const e = mine[key], m = metaOf(key), done = m && e && stateOf(e, m) === 'done';
+  return `<div class="poster k-${o.k}${sm ? ' sm' : ''}" style="--h:${hue(o.t)}">`
+    + (o.p ? `<img src="${IMG}${sm ? 'w154' : 'w342'}${esc(o.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(o.t)}</span>`)
+    + `<i class="kb">${KIND[o.k]}</i>`
+    + `<button class="fl${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-label="${e && e.f ? 'Remove flag from' : 'Flag'} ${esc(o.t)}" aria-pressed="${!!(e && e.f)}">⚑</button>`
+    + (done ? '<span class="dn">Done</span>' : '') + '</div>';
+}
+function card(key, o) {
+  const e = mine[key], m = metaOf(key);
+  let p = 0, sub = o.y || '';
+  if (e && m) {
+    p = prog(e, m); const r = rating(e, m);
+    if (isSeries(m) && p > 0 && p < 1) sub = seen(e, m) + ' / ' + totalEps(m) + ' eps';
+    else if (r) sub = (o.y || '') + ' · ★ ' + fmtR(r);
+  }
+  return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o)}`
+    + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div></article>`;
+}
+
+/* ---------- views ---------- */
+function vHome() {
+  const el = $('#v-home');
+  if (!user) {
+    el.innerHTML = `<div class="sec"><h2>Your watch history, in one place</h2>
+      <p class="empty">Sign in to keep your own list of films, shows and anime: what you watched, where you stopped, your ratings and your screen time. You can browse Discover and Upcoming without an account.</p>
+      <div class="acts"><button class="btn pri" data-act="login">Sign in or create an account</button></div></div>`;
+    return;
+  }
+  if (!loaded) { el.innerHTML = '<p class="empty">Loading your list…</p>'; return; }
+  const list = entries();
+  let min = 0, done = 0, eps = 0, films = 0; const rs = [], byK = { film: 0, show: 0, anime: 0 }, byG = {};
+  for (const { e, m } of list) {
+    const x = minutes(e, m); min += x; byK[m.k] = (byK[m.k] || 0) + x; (m.g || []).forEach(g => byG[g] = (byG[g] || 0) + x);
+    if (stateOf(e, m) === 'done') done++;
+    if (isSeries(m)) eps += seen(e, m); else if (e.w) films++;
+    const r = rating(e, m); if (r) rs.push(r);
+  }
+  const avg = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0;
+  const kmax = Math.max(1, ...Object.values(byK));
+  const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
+  const cont = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
+  const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none' && released(x.m));
+  const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m)).slice(0, 5);
+  const hrs = Math.floor(min / 60);
+  el.innerHTML = `<div class="sec"><div class="tiles">
+    <div class="tile big"><b>${fmtTime(min)}</b><span>Screen time${hrs >= 48 ? ' (' + hrs.toLocaleString() + ' hours)' : ''}</span></div>
+    <div class="tile"><b>${done}</b><span>Titles completed</span></div>
+    <div class="tile"><b>${films}</b><span>Films watched</span></div>
+    <div class="tile"><b>${eps.toLocaleString()}</b><span>Episodes watched</span></div>
+    <div class="tile"><b>${avg ? fmtR(avg) : '–'}</b><span>Average rating${rs.length ? ' across ' + rs.length : ''}</span></div>
+    <div class="tile"><b>${cont.length}</b><span>In progress</span></div>
+    <div class="tile"><b>${flagged.length}</b><span>Flagged, not started</span></div>
+  </div></div>
+  <div class="sec"><h2>Continue watching</h2>${cont.length ? '<div class="clist">' + cont.map(({ key, e, m }) => {
+    const n = nextPos(e, m), air = m.next && m.next.d >= today() ? ' · new episode ' + fmtDate(m.next.d) : '';
+    return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}</b><span>${n ? 'Next: ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + (n.e + 1) + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
+      + `<button class="btn" data-act="next" data-key="${key}" aria-label="Log one more episode of ${esc(m.t)}">+1 ep</button></div>`;
+  }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}</div>
+  <div class="sec two">
+    <div><div class="h2"><h2>Time by category</h2></div><div class="bars">${['film', 'show', 'anime'].map(k =>
+      `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${Math.round(byK[k] / 60)} h</span></div>`).join('')}</div></div>
+    <div><div class="h2"><h2>Top genres by time</h2></div>${genres.length ? '<div class="bars">' + genres.map(([g, x]) =>
+      `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${Math.round(x / 60)} h</span></div>`).join('') + '</div>'
+      : '<p class="empty">Your genres appear once you log something.</p>'}</div>
+  </div>
+  <div class="sec"><h2>Flagged, not started <small>${flagged.length || ''}</small></h2>${flagged.length ? '<div class="grid">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
+    : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>
+  <div class="sec"><h2>Your top rated</h2>${top.length ? '<ol class="rank">' + top.map(x => `<li><span data-act="open" data-key="${x.key}">${esc(x.m.t)}</span><span>★ ${fmtR(rating(x.e, x.m))}</span></li>`).join('') + '</ol>'
+    : '<p class="empty">Rate a film, or a season of a series, and your best five show up here.</p>'}</div>`;
+}
+
+function listReq(page) {
+  const k = disc.k, media = (k === 'film' || k === 'animefilm') ? 'movie' : 'tv', anime = k === 'anime' || k === 'animefilm';
+  if (disc.sort === 'trending' && !anime) return ['/trending/' + media + '/week', { page }, media];
+  const p = { page, include_adult: 'false' };
+  if (anime) { p.with_genres = 16; p.with_original_language = 'ja'; }
+  if (disc.sort === 'popular') p.sort_by = 'vote_count.desc';
+  else if (disc.sort === 'trending') p.sort_by = 'popularity.desc';
+  else { p.sort_by = 'vote_average.desc'; p['vote_count.gte'] = anime ? 200 : media === 'movie' ? 3000 : 1000; }
+  return ['/discover/' + media, p, media];
+}
+async function loadDiscover(reset) {
+  if (!hasTmdb) return;
+  if (reset) { disc.page = 0; disc.pages = 1; disc.items = []; disc.token++; }
+  else if (disc.busy || disc.page >= disc.pages) return;
+  const token = disc.token; disc.busy = true; vDiscover();
+  try {
+    let d, media;
+    const page = disc.page + 1, q = disc.q.trim();
+    if (q) d = await tm('/search/multi', { query: q, page, include_adult: 'false' });
+    else { const [path, params, md] = listReq(page); media = md; d = await tm(path, params); }
+    if (token !== disc.token) return;
+    disc.page = page; disc.pages = Math.min(d.total_pages || 1, 500);
+    const have = new Set(disc.items.map(o => keyOf(o.media, o.id)));
+    (d.results || []).map(r => toLite(r, media)).filter(Boolean).forEach(o => { if (!have.has(keyOf(o.media, o.id))) disc.items.push(o); });
+  } catch (e) { if (token === disc.token) toast(e.message || 'Couldn\u2019t load titles.'); }
+  finally { if (token === disc.token) { disc.busy = false; vDiscover(); } }
+}
+function vDiscover() {
+  document.querySelectorAll('[data-act="dk"]').forEach(c => c.classList.toggle('on', c.dataset.k === disc.k && !disc.q.trim()));
+  $('#d-sort').disabled = !!disc.q.trim();
+  const g = $('#d-grid');
+  if (!disc.items.length) g.innerHTML = `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No title matches that search.' : 'Nothing to show yet.'}</p>`;
+  else g.innerHTML = disc.items.map(o => card(keyOf(o.media, o.id), o)).join('');
+  const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
+}
+function vList() {
+  document.querySelectorAll('[data-act="lk"]').forEach(c => c.classList.toggle('on', c.dataset.k === lf.k));
+  const g = $('#l-grid'), cnt = $('#l-count');
+  if (!user) { cnt.textContent = ''; g.innerHTML = '<p class="empty" style="grid-column:1/-1">Sign in to see your list.</p>'; return; }
+  if (!loaded) { cnt.textContent = ''; g.innerHTML = '<p class="empty" style="grid-column:1/-1">Loading your list…</p>'; return; }
+  let l = entries().filter(({ e, m }) => (lf.k === 'all' || m.k === lf.k) && (lf.st === 'all' || (lf.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === lf.st)));
+  const by = { recent: (a, b) => (b.e.u || 0) - (a.e.u || 0), az: (a, b) => a.m.t.localeCompare(b.m.t), rate: (a, b) => rating(b.e, b.m) - rating(a.e, a.m), year: (a, b) => (b.m.y || 0) - (a.m.y || 0) };
+  l.sort(by[lf.sort]);
+  cnt.textContent = l.length + (l.length === 1 ? ' title' : ' titles');
+  g.innerHTML = l.length ? l.map(x => card(x.key, x.m)).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>';
+}
+async function loadUpcoming() {
+  if (up.loaded || !hasTmdb) return; up.loaded = true;
+  const from = today(), anime = { with_genres: 16, with_original_language: 'ja' };
+  const get = (media, extraP) => tm('/discover/' + media, Object.assign({ sort_by: 'popularity.desc', include_adult: 'false',
+    [media === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte']: from }, extraP)).then(d => (d.results || []).map(r => toLite(r, media)).filter(Boolean)).catch(() => []);
+  const [f, s, a, af] = await Promise.all([get('movie', {}), get('tv', {}), get('tv', anime), get('movie', anime)]);
+  const byDate = (x, y) => x.date.localeCompare(y.date);
+  up.film = f.filter(o => o.k !== 'anime' && o.date > from).sort(byDate);
+  up.show = s.filter(o => o.k !== 'anime' && o.date > from).sort(byDate);
+  up.anime = a.concat(af).filter(o => o.date > from).sort(byDate);
+  if (view === 'upcoming') vUpcoming();
+}
+function uRow(key, o, when, note) {
+  const e = mine[key];
+  return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><span class="when">${esc(when)}</span><b>${esc(o.t)}</b><span class="pill ${o.k}">${KIND[o.k]}</span> <span class="nt">${esc(note || '')}</span></div>`
+    + `<button class="btn${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!(e && e.f)}">${e && e.f ? 'Flagged' : 'Flag'}</button></div>`;
+}
+function vUpcoming() {
+  const t = today(), yours = [];
+  for (const { key, e, m } of entries()) {
+    if (isSeries(m) && m.next && m.next.d >= t) yours.push({ d: m.next.d, h: uRow(key, m, fmtDate(m.next.d), 'Season ' + m.next.s + ', episode ' + m.next.e) });
+    else if (m.date && m.date > t) yours.push({ d: m.date, h: uRow(key, m, fmtDate(m.date), isSeries(m) ? 'Premiere' : 'Release') });
+    else if (e.f && !m.date) yours.push({ d: '9999', h: uRow(key, m, 'No date yet', 'Flagged, waiting for an announcement') });
+  }
+  yours.sort((a, b) => a.d.localeCompare(b.d));
+  const sec = (title, l) => `<div class="sec"><h2>${title}</h2>${l.length ? '<div class="ulist">' + l.map(o => uRow(keyOf(o.media, o.id), o, fmtDate(o.date), '')).join('') + '</div>'
+    : `<p class="empty">${up.loaded && hasTmdb ? 'Nothing dated right now.' : 'Loading…'}</p>`}</div>`;
+  $('#v-upcoming').innerHTML = `<div class="sec"><h2>From your list <small>new episodes and flagged releases</small></h2>${yours.length ? '<div class="ulist">' + yours.map(x => x.h).join('') + '</div>'
+    : '<p class="empty">Flag an unreleased title, or track a show that is still airing, and its next date appears here. To follow something with no date yet, find it with search in Discover and flag it.</p>'}</div>`
+    + sec('Films', up.film) + sec('Shows', up.show) + sec('Anime', up.anime);
+}
+
+/* ---------- title sheet ---------- */
+async function openTitle(key) {
+  authMode = null; cur = key; vSheet();
+  const [media, id] = split(key);
+  if (!hasTmdb) return;
+  try {
+    const m = await fetchMeta(media, id);
+    const e = mine[key];
+    if (e && user) { const old = JSON.stringify(Object.assign({}, e.m, { at: 0 })); if (old !== JSON.stringify(Object.assign({}, m, { at: 0 }))) { e.m = m; save(key); } else e.m = m; }
+    if (cur === key) vSheet(true); paintView();
+  } catch (err) { if (cur === key) toast(err.message || 'Couldn\u2019t load details.'); }
+}
+function vSheet(soft) {
+  if (authMode) return vAuth();
+  if (!cur) { $('#scrim').hidden = true; return; }
+  if (soft && document.activeElement && document.activeElement.closest('#sheet .sc')) return;
+  const key = cur, m = metaOf(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
+  if (!o) { $('#sheet-body').innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
+  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
+  if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; $('#sheet-body').innerHTML = h; $('#scrim').hidden = false; return; }
+  const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
+  const len = ser ? (m.s.length > 1 ? m.s.length + ' seasons, ' : '') + totalEps(m) + ' episodes' : (m.min ? fmtTime(m.min) : '');
+  h += `<div class="meta">${esc([m.y || '', len, x.vote ? 'TMDB ' + (Math.round(x.vote * 10) / 10) : ''].filter(Boolean).join(' · '))}</div>
+    <div class="pills"><span class="pill ${m.k}">${KIND[m.k]}</span>${(m.g || []).map(g => `<span class="pill muted">${esc(g)}</span>`).join('')}
+    ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? '<span class="pill muted">Watching</span>' : ''}
+    ${m.on && rel ? '<span class="pill muted">Still airing</span>' : ''}</div>
+    ${r ? `<div class="meta">Your rating: <b style="color:var(--accent)">★ ${fmtR(r)}</b>${ser && m.s.length > 1 ? ' (average of rated seasons)' : ''}</div>` : ''}
+    ${ser && m.next && m.next.d >= today() ? `<div class="meta">Next episode: ${esc(fmtDate(m.next.d))} (S${m.next.s} E${m.next.e})</div>` : ''}
+  </div></div>`;
+  if (x.overview) h += `<p class="over">${esc(x.overview)}</p>`;
+  h += `<div class="acts"><button class="btn${e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!e.f}">⚑ ${e.f ? 'Flagged' : 'Flag to watch'}</button>`;
+  if (rel) {
+    if (ser && m.s.length) h += `<button class="btn pri" data-act="all" data-key="${key}">Mark all watched</button><button class="btn" data-act="clear" data-key="${key}">Clear progress</button>`;
+    else if (!ser) h += `<button class="btn${e.w ? ' on' : ' pri'}" data-act="watch" data-key="${key}">${e.w ? '✓ Watched (undo)' : 'Mark watched'}</button>`;
+  }
+  h += '</div>';
+  if (rel && !ser) h += `<div class="rate" role="group" aria-label="Your rating"><span>Rate</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button class="${e.r === n ? 'on' : ''}" data-act="rate" data-key="${key}" data-n="${n}" aria-pressed="${e.r === n}">${n}</button>`).join('')}</div>`;
+  if (rel && ser) h += m.s.map(sn => {
+    const n = sn.n, c = sn.c, w = Math.min(c, seasonEps(e, n)), sr = Number(e.s && e.s[n] && e.s[n].r) || 0, name = m.s.length === 1 ? 'Episodes' : 'Season ' + n;
+    return `<div class="srow"><div class="sl"><b>${name}</b><span>${w} / ${c}${w >= c ? ' · done' : ''}</span></div>
+      <div class="sc"><button class="btn" data-act="ep" data-key="${key}" data-s="${n}" data-d="-1" aria-label="One episode back">−</button>
+      <input id="ep-${key}-${n}" type="number" inputmode="numeric" min="0" max="${c}" value="${w}" data-epin data-key="${key}" data-s="${n}" aria-label="Episodes watched, ${name}">
+      <button class="btn" data-act="ep" data-key="${key}" data-s="${n}" data-d="1" aria-label="One more episode">+</button>
+      <button class="btn${w >= c ? ' on' : ''}" data-act="sdone" data-key="${key}" data-s="${n}">${w >= c ? '✓ Done' : 'All'}</button>
+      <select id="sr-${key}-${n}" data-sr data-key="${key}" data-s="${n}" aria-label="Rate ${name}"><option value="">Rate</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(v => `<option${sr === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div class="bar ${m.k}"><i style="width:${Math.round(w / c * 100)}%"></i></div></div>`;
+  }).join('');
+  if (rel && (ser || m.min)) h += `<p class="fine">Screen time counted: ${fmtTime(minutes(e, m))}${ser ? ' at about ' + m.em + ' min an episode' : ''}.</p>`;
+  $('#sheet-body').innerHTML = h; $('#scrim').hidden = false;
+}
+
+/* ---------- account ---------- */
+function vAuth() {
+  $('#sheet-body').innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
+    <h3 style="font-size:30px;margin-bottom:6px">Your account</h3><p class="meta">Sign in with your email and a password. New here? Fill both in and choose Create account.</p>
+    <form class="form" id="authform" novalidate>
+      <label>Email<input id="au-email" type="email" autocomplete="email" required></label>
+      <label>Password<input id="au-pass" type="password" autocomplete="current-password" minlength="6" required></label>
+      <div class="acts" style="margin:0"><button class="btn pri" type="submit" data-mode="in">Sign in</button><button class="btn" type="submit" data-mode="up">Create account</button></div>
+      <p class="fine" id="au-msg" style="margin:0"></p>
+    </form>`;
+  $('#scrim').hidden = false;
+  const f = $('#authform');
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const mode = (ev.submitter && ev.submitter.dataset.mode) || 'in', email = $('#au-email').value.trim(), password = $('#au-pass').value, msg = $('#au-msg');
+    if (!email || password.length < 6) { msg.textContent = 'Enter your email and a password of at least 6 characters.'; return; }
+    msg.textContent = mode === 'up' ? 'Creating your account…' : 'Signing in…';
+    const res = mode === 'up' ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
+    if (res.error) { msg.textContent = res.error.message; return; }
+    if (!res.data.session) { msg.textContent = 'Account created. Open the confirmation email, then come back and sign in.'; return; }
+    authMode = null; $('#scrim').hidden = true;
+  });
+}
+function vWho() {
+  const w = $('#who');
+  if (!sb) { w.innerHTML = ''; return; }
+  w.innerHTML = user ? `<span>${esc(user.email || '')}</span><button class="btn" data-act="logout">Sign out</button>` : '<button class="btn pri" data-act="login">Sign in</button>';
+}
+async function loadMine() {
+  loaded = false; mine = {}; paintView();
+  const all = {}; let from = 0;
+  for (;;) {
+    const { data, error } = await sb.from('entries').select('media,tmdb_id,data').range(from, from + 999);
+    if (error) { toast('Couldn\u2019t load your list: ' + error.message); break; }
+    data.forEach(r => { all[keyOf(r.media, r.tmdb_id)] = r.data || {}; });
+    if (data.length < 1000) { loaded = true; break; }
+    from += 1000;
+  }
+  mine = all; paint(true);
+  if (loaded) refreshAiring();
+}
+async function refreshAiring() {
+  if (!hasTmdb) return;
+  const stale = entries().filter(({ e, m }) => isSeries(m) && (m.on || e.f) && Date.now() - (m.at || 0) > 864e5).slice(0, 25);
+  for (const { key, e } of stale) {
+    const [media, id] = split(key);
+    try { const m = await fetchMeta(media, id); if (mine[key] === e) { e.m = m; save(key); } } catch (err) { break; }
+  }
+  if (stale.length) paintView();
+}
+
+/* ---------- saving ---------- */
+const inflight = {}, dirty = {};
+function save(key) {
+  if (!sb || !user) return; if (inflight[key]) { dirty[key] = 1; return; }
+  const e = mine[key], [media, id] = split(key);
+  const q = e ? sb.from('entries').upsert({ user_id: user.id, media, tmdb_id: id, data: e, updated_at: new Date().toISOString() })
+    : sb.from('entries').delete().eq('media', media).eq('tmdb_id', id);
+  inflight[key] = Promise.resolve(q).then(r => { if (r && r.error) toast('Couldn\u2019t save: ' + r.error.message); }, () => toast('Couldn\u2019t save. Check your connection.'))
+    .then(() => { delete inflight[key]; if (dirty[key]) { delete dirty[key]; save(key); } });
+}
+async function mutate(key, fn) {
+  if (!sb) { toast('Saving isn\u2019t set up yet. Finish the setup first.'); return; }
+  if (!user) { authMode = 'in'; vAuth(); toast('Sign in to keep your list.'); return; }
+  if (!loaded) { toast('Still loading your list. Try again in a moment.'); return; }
+  let m = metaOf(key);
+  if (!m) { const [media, id] = split(key); try { m = await fetchMeta(media, id); } catch (err) { toast(err.message || 'Couldn\u2019t load that title.'); return; } }
+  const e = JSON.parse(JSON.stringify(mine[key] || {}));
+  fn(e, m);
+  if (!e.f) delete e.f; if (!e.w) delete e.w; if (!e.r) delete e.r;
+  if (e.s) { for (const k in e.s) { const x = e.s[k]; if (!x.e) delete x.e; if (!x.r) delete x.r; if (!Object.keys(x).length) delete e.s[k]; } if (!Object.keys(e.s).length) delete e.s; }
+  delete e.u; delete e.m;
+  if (Object.keys(e).length) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
+  save(key); paint();
+}
+function setEp(key, n, v) {
+  mutate(key, (e, m) => { const sn = (m.s || []).find(s => s.n === n); if (!sn) return; const val = typeof v === 'function' ? v(seasonEps(e, n), sn.c) : v;
+    e.s = e.s || {}; e.s[n] = e.s[n] || {}; e.s[n].e = Math.max(0, Math.min(sn.c, Math.round(Number(val) || 0))); });
+}
+
+/* ---------- painting and events ---------- */
+function paintView() {
+  if (view === 'home') vHome(); else if (view === 'discover') vDiscover(); else if (view === 'list') vList(); else if (view === 'upcoming') vUpcoming();
+}
+function paint(soft) {
+  vWho();
+  document.querySelectorAll('[data-view]').forEach(v => v.hidden = v.dataset.view !== view);
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === view));
+  paintView();
+  if (cur && !authMode) vSheet(soft);
+}
+function route() {
+  const h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming'].includes(h) ? h : 'home';
+  if (view === 'discover' && !disc.items.length) loadDiscover(true);
+  if (view === 'upcoming') loadUpcoming();
+  paint();
+}
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
+function closeSheet() { cur = null; authMode = null; $('#scrim').hidden = true; }
+
+document.addEventListener('click', ev => {
+  if (ev.target.id === 'scrim') { closeSheet(); return; }
+  const b = ev.target.closest('[data-act]'); if (!b) return;
+  const { act, key } = b.dataset, n = Number(b.dataset.s);
+  if (act === 'open') openTitle(key);
+  else if (act === 'close') closeSheet();
+  else if (act === 'login') { authMode = 'in'; vAuth(); }
+  else if (act === 'logout') sb.auth.signOut();
+  else if (act === 'dk') { disc.k = b.dataset.k; disc.q = ''; $('#q').value = ''; loadDiscover(true); }
+  else if (act === 'more') loadDiscover(false);
+  else if (act === 'lk') { lf.k = b.dataset.k; vList(); }
+  else if (act === 'flag') mutate(key, e => { e.f = e.f ? 0 : 1; });
+  else if (act === 'watch') mutate(key, e => { e.w = e.w ? 0 : 1; });
+  else if (act === 'rate') { const v = Number(b.dataset.n); mutate(key, e => { e.r = e.r === v ? 0 : v; }); }
+  else if (act === 'ep') setEp(key, n, (have) => have + Number(b.dataset.d));
+  else if (act === 'sdone') setEp(key, n, (have, c) => have >= c ? 0 : c);
+  else if (act === 'next') mutate(key, (e, m) => { const p = nextPos(e, m); if (!p) return; e.s = e.s || {}; e.s[p.n] = e.s[p.n] || {}; e.s[p.n].e = p.e + 1; });
+  else if (act === 'all') mutate(key, (e, m) => { e.s = e.s || {}; m.s.forEach(s => { e.s[s.n] = e.s[s.n] || {}; e.s[s.n].e = s.c; }); });
+  else if (act === 'clear') mutate(key, e => { for (const k in e.s || {}) delete e.s[k].e; });
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
+});
+document.addEventListener('change', ev => {
+  const el = ev.target, ds = el.dataset;
+  if ('epin' in ds) setEp(ds.key, Number(ds.s), Number(el.value));
+  else if ('sr' in ds) { const v = Number(el.value) || 0, n = Number(ds.s); mutate(ds.key, e => { e.s = e.s || {}; e.s[n] = e.s[n] || {}; e.s[n].r = v; }); }
+  else if (el.id === 'd-sort') { disc.sort = el.value; loadDiscover(true); }
+  else if (el.id === 'l-status') { lf.st = el.value; vList(); }
+  else if (el.id === 'l-sort') { lf.sort = el.value; vList(); }
+});
+let qT; $('#q').addEventListener('input', ev => { disc.q = ev.target.value; clearTimeout(qT); qT = setTimeout(() => loadDiscover(true), 350); });
+addEventListener('hashchange', route);
+
+/* ---------- boot ---------- */
+function setupNotice() {
+  const miss = [];
+  if (!hasTmdb) miss.push('<li><b>TMDB key</b>: needed for titles, posters and release dates. Paste it as <code>TMDB_API_KEY</code>.</li>');
+  if (!(C.SUPABASE_URL || '').trim() || !(C.SUPABASE_KEY || '').trim()) miss.push('<li><b>Supabase URL and key</b>: needed to sign in and save lists. Paste them as <code>SUPABASE_URL</code> and <code>SUPABASE_KEY</code>.</li>');
+  else if (!window.supabase) miss.push('<li>The sign-in library didn\u2019t load. Check your connection and reload.</li>');
+  if (!miss.length) return;
+  const el = $('#v-setup'); el.hidden = false;
+  el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
+}
+setupNotice();
+route();
+if (sb) {
+  sb.auth.onAuthStateChange((event, session) => {
+    const u = session ? session.user : null;
+    if ((u && u.id) === (user && user.id)) return;
+    user = u;
+    if (user) setTimeout(loadMine, 0); else { mine = {}; loaded = false; paint(); }
+  });
+  sb.auth.getSession().then(({ data }) => { if (!data.session) paint(); });
+}
+})();
