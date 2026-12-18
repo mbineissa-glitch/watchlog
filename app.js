@@ -136,7 +136,7 @@ function poster(key, o, sm) {
 }
 function card(key, o, add) {
   const e = mine[key], m = metaOf(key);
-  let p = 0, sub = o.y || '';
+  let p = 0, sub = o.date && o.date > today() ? 'Out ' + fmtDate(o.date) : (o.y || '');
   if (e && m) {
     p = prog(e, m); const r = rating(e, m);
     if (isSeries(m) && p > 0 && p < 1) sub = seen(e, m) + ' / ' + totalEps(m) + ' eps';
@@ -176,7 +176,7 @@ function vHome() {
   const kmax = Math.max(1, ...Object.values(byK));
   const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
   const cont = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
-  const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none' && released(x.m));
+  const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none');
   const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
   const hrs = Math.floor(min / 60);
   const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;

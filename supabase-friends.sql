@@ -71,3 +71,16 @@ create policy "recs send to friends" on public.recs for insert to authenticated 
 drop policy if exists "recs remove own" on public.recs;
 create policy "recs remove own" on public.recs for delete to authenticated using (auth.uid() in (from_user, to_user));
 grant select, insert, delete on public.recs to authenticated;
+
+-- Keep-alive: a one-row table that a scheduled GitHub job reads every few days,
+-- so the free Supabase project is not paused for inactivity. Read-only for everyone.
+create table if not exists public.keepalive (
+  id integer primary key default 1 check (id = 1),
+  created_at timestamptz not null default now()
+);
+insert into public.keepalive (id) values (1) on conflict (id) do nothing;
+alter table public.keepalive enable row level security;
+drop policy if exists "keepalive read" on public.keepalive;
+create policy "keepalive read" on public.keepalive for select to anon, authenticated using (true);
+grant usage on schema public to anon;
+grant select on public.keepalive to anon, authenticated;

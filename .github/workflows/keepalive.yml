@@ -1,0 +1,26 @@
+name: Keep Supabase awake
+
+# Reads one row from the database every three days so the free Supabase project
+# is not paused for inactivity. Uses the public values already in config.js.
+on:
+  schedule:
+    - cron: "17 5 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read one row
+        run: |
+          node -e '
+          global.window = {}; require("./config.js");
+          const c = window.WATCHLOG_CONFIG;
+          fetch(c.SUPABASE_URL + "/rest/v1/keepalive?select=id", { headers: { apikey: c.SUPABASE_KEY, Authorization: "Bearer " + c.SUPABASE_KEY } })
+            .then(async r => { console.log(r.status, await r.text()); if (!r.ok) process.exit(1); })
+            .catch(e => { console.error(e); process.exit(1); });
+          '
