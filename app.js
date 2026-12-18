@@ -231,7 +231,7 @@ function vDiscover() {
   document.querySelectorAll('[data-act="dk"]').forEach(c => c.classList.toggle('on', c.dataset.k === disc.k && !disc.q.trim()));
   $('#d-sort').disabled = !!disc.q.trim();
   const g = $('#d-grid');
-  if (!disc.items.length) g.innerHTML = `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No title matches that search.' : 'Nothing to show yet.'}</p>`;
+  if (!disc.items.length) g.innerHTML = `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`;
   else g.innerHTML = disc.items.map(o => card(keyOf(o.media, o.id), o, true)).join('');
   const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
 }
