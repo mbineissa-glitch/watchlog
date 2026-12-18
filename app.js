@@ -951,7 +951,7 @@ function vProfile() {
       h += (inbox.length ? rc : '') + fr + (inbox.length ? '' : rc) + sn + nameForm;
     }
   }
-  h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
+  h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="anitest">Test AniList</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
   put(el, h);
 }
 function fcard(key, e, m) {
@@ -1165,6 +1165,16 @@ document.addEventListener('click', ev => {
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
   else if (act === 'recadd' || act === 'recgot') { const k = b.dataset.key, rid = Number(b.dataset.id), fresh = !mine[k];   // the recommendation stays in the thread; my list entry remembers I dealt with it
     mutate(k, e => { if (fresh) e.f = 1; e.rk = [...new Set([...(Array.isArray(e.rk) ? e.rk : []), rid])]; }).then(() => { if (fresh && mine[k]) toast('Added to your list, flagged to watch.'); }); }
+  else if (act === 'anitest') {   // shows what AniList answers on this device, to diagnose missing anime scores
+    const out = t => { socialMsg = t; const el = $('#soc-msg'); if (el) el.textContent = t; };
+    out('AniList test (build ani-2): asking…');
+    fetch(ANI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query: `query($s0:String){a0:Page(perPage:8){media(search:$s0,type:ANIME,isAdult:false){${ANI_F}}}}`, variables: { s0: 'Attack on Titan' } }) })
+      .then(async r => { const txt = await r.text(); let d = null; try { d = JSON.parse(txt); } catch (err) { /* not JSON */ }
+        const c = d && d.data && d.data.a0 ? aniPick(d.data.a0.media, 'Attack on Titan', 2013, 'tv') : null;
+        out('AniList test (build ani-2): status ' + r.status + (c ? ' · matched "' + (c.title.english || c.title.romaji) + '" score ' + c.averageScore : ' · no match') + (d && d.errors ? ' · error: ' + d.errors.map(e => e.message).join('; ') : '') + (!d ? ' · reply: ' + txt.slice(0, 120) : '')
+          + ' · paused: ' + (aniOk() ? 'no' : 'yes, ' + Math.ceil((aniOffUntil - Date.now()) / 1000) + 's') + ' · anime scores saved: ' + Object.values(scores).filter(v => v[1] === 3).length); aniOffUntil = 0; })
+      .catch(e => out('AniList test (build ani-2): could not connect · ' + (e && e.message || e)));
+  }
   else if (act === 'ftab') { ffilt.tab = b.dataset.k; vFriend(); }
   else if (act === 'recmore') { recMore = !recMore; vProfile(); if (!recMore) { const el = document.getElementById('rec-sent'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); } }
   else if (['fraccept', 'frremove', 'recdel', 'recsend'].includes(act)) socialAct(act, b);
