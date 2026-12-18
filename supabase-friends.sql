@@ -72,6 +72,14 @@ drop policy if exists "recs remove own" on public.recs;
 create policy "recs remove own" on public.recs for delete to authenticated using (auth.uid() in (from_user, to_user));
 grant select, insert, delete on public.recs to authenticated;
 
+-- Replies: the person who received a recommendation can write a short reply, and change nothing else on the row.
+alter table public.recs add column if not exists reply text not null default '' check (char_length(reply) <= 280);
+alter table public.recs add column if not exists replied_at timestamptz;
+revoke update on public.recs from anon, authenticated;
+grant update (reply, replied_at) on public.recs to authenticated;
+drop policy if exists "recs reply" on public.recs;
+create policy "recs reply" on public.recs for update to authenticated using (to_user = auth.uid()) with check (to_user = auth.uid());
+
 -- Keep-alive: a one-row table that a scheduled GitHub job reads every few days,
 -- so the free Supabase project is not paused for inactivity. Read-only for everyone.
 create table if not exists public.keepalive (

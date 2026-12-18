@@ -32,7 +32,8 @@ const SKELETON = '<div class="sec"><div class="tiles"><div class="tile big sk" s
   + '</div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
 let view = 'home', cur = null, authMode = null;
 const disc = { k: 'film', sort: 'popular', page: 0, pages: 1, items: [], q: '', busy: false, token: 0 };
-const lf = { k: 'all', st: 'all', sort: 'recent' };
+const lf = { k: 'all', st: 'all', sort: 'recent', q: '', g: '', list: '', ren: false, del: false };
+const plain = t => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim();
 const up = { loaded: false, film: [], show: [], anime: [] };
 const lite = {};   // key -> light info from list results
 const metaCache = {}; // key -> full meta from details
@@ -68,8 +69,28 @@ function toLite(r, media) {
   lite[keyOf(media, r.id)] = o;
   return o;
 }
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
+const REGION = (() => {   // the country used for "where to watch": config.js REGION, else worked out from the device
+  const c = String(C.REGION || '').trim().toUpperCase(); if (/^[A-Z]{2}$/.test(c)) return c;
+  let tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (err) { /* no time zone */ }
+  const byTz = { 'Asia/Kuwait': 'KW', 'Asia/Riyadh': 'SA', 'Asia/Dubai': 'AE', 'Asia/Qatar': 'QA', 'Asia/Bahrain': 'BH', 'Asia/Muscat': 'OM', 'Africa/Cairo': 'EG', 'Asia/Amman': 'JO', 'Asia/Beirut': 'LB', 'Europe/London': 'GB' };
+  if (byTz[tz]) return byTz[tz];
+  const l = (navigator.language || '').split('-')[1] || ''; return /^[A-Z]{2}$/.test(l) ? l : 'US';
+})();
+let regionName = REGION; try { regionName = new Intl.DisplayNames(['en'], { type: 'region' }).of(REGION) || REGION; } catch (err) { /* keep the code */ }
+function provOf(d) {
+  const r = ((d['watch/providers'] || {}).results || {})[REGION]; if (!r) return null;
+  const got = new Set(), pick = (...lists) => [].concat(...lists.map(a => a || [])).sort((x, y) => (x.display_priority || 0) - (y.display_priority || 0)).filter(p => p.provider_name && !got.has(p.provider_name) && got.add(p.provider_name)).map(p => ({ n: p.provider_name, l: p.logo_path || '' }));
+  const stream = pick(r.flatrate, r.free, r.ads).slice(0, 6), rent = pick(r.rent, r.buy).slice(0, 4);
+  return { link: /^https:\/\/www\.themoviedb\.org\//.test(r.link || '') ? r.link : '', stream, rent };
+}
+function trailerOf(d) {
+  const v = ((d.videos || {}).results || []).filter(x => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || ''));
+  const t = v.find(x => x.type === 'Trailer' && x.official) || v.find(x => x.type === 'Trailer') || v.find(x => x.type === 'Teaser');
+  return t ? t.key : '';
+}
 async function fetchMeta(media, id) {
-  const d = await tm('/' + media + '/' + id, media === 'tv' ? { append_to_response: 'external_ids' } : {});
+  const d = await tm('/' + media + '/' + id, { append_to_response: (media === 'tv' ? 'external_ids,' : '') + 'watch/providers,videos' });
   const k = kindOf(media, (d.genres || []).map(g => g.id), d.original_language);
   const date = d.release_date || d.first_air_date || '';
   const m = { t: d.title || d.name || 'Untitled', p: d.poster_path || '', k, y: Number(date.slice(0, 4)) || 0, date,
@@ -87,7 +108,7 @@ async function fetchMeta(media, id) {
   (m.s || []).forEach(s => { const o = old.find(x => x.n === s.n); if (o && o.rt) s.rt = o.rt; });
   metaCache[key] = m;
   const bc = d.belongs_to_collection;
-  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null };
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: provOf(d), yt: trailerOf(d) };
   return m;
 }
 const collections = {}; // collection id -> films in release order
@@ -460,6 +481,29 @@ function fyHTML() {
 }
 
 /* ---------- views ---------- */
+function periodStats(list) {   // from the dates logged since this feature exists; older history has none
+  const mon = {}, y = today().slice(0, 4), best = []; let finY = 0;
+  list.forEach(({ e, m }) => {
+    const sn = seen(e, m), ser = isSeries(m), per = ser ? (sn ? minutes(e, m) / sn : (m.em || 0)) : (m.min || 0);
+    Object.entries(e.a || {}).forEach(([ym, n]) => { n = Number(n) || 0; if (!/^\d{4}-\d{2}$/.test(ym) || n <= 0) return; const o = mon[ym] || (mon[ym] = { min: 0, films: 0, eps: 0 }); o.min += n * per; if (ser) o.eps += n; else o.films += n; });
+    if (typeof e.wd === 'string' && e.wd.slice(0, 4) === y) { finY++; const r = rating(e, m); if (r) best.push({ t: m.t, r }); }
+  });
+  return { mon, finY, best: best.sort((a, b) => b.r - a.r).slice(0, 3) };
+}
+function periodHTML(list) {
+  const per = periodStats(list), ym = today().slice(0, 7), y = ym.slice(0, 4), zero = { min: 0, films: 0, eps: 0 }, tm0 = per.mon[ym] || zero;
+  if (!Object.keys(per.mon).length && !per.finY) return `<div class="sec"><h2>This month</h2><p class="empty">Nothing logged with a date yet. From now on, episodes you tick off and films you mark as watched inside a title are counted by month and by year.</p></div>`;
+  const yr = Object.entries(per.mon).filter(([k]) => k.startsWith(y)).reduce((a, [, o]) => ({ min: a.min + o.min, films: a.films + o.films, eps: a.eps + o.eps }), zero);
+  const tiles = o => `<div class="tiles mini"><div class="tile"><b>${fmtTime(o.min)}</b><span>Watched</span></div><div class="tile"><b>${o.films}</b><span>Films</span></div><div class="tile"><b>${o.eps.toLocaleString()}</b><span>Episodes</span></div></div>`;
+  const last = []; for (let i = 5; i >= 0; i--) { const d = new Date(Number(y), Number(ym.slice(5)) - 1 - i, 1); last.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+  const mx = Math.max(1, ...last.map(k => (per.mon[k] || zero).min));
+  return `<div class="sec two">
+    <div><div class="h2"><h2>This month</h2></div>${tiles(tm0)}<div class="h2" style="margin-top:14px"><h2>${y} so far</h2><small>${per.finY} finished</small></div>${tiles(yr)}
+      ${per.best.length ? `<p class="fine" style="margin-top:8px">Best of ${y}: ${per.best.map(x => esc(x.t) + ' ★ ' + fmtR(x.r)).join(', ')}</p>` : ''}</div>
+    <div><div class="h2"><h2>Last 6 months</h2></div><div class="bars">${last.map(k => { const o = per.mon[k] || zero; return `<div class="brow"><span>${new Date(k + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })}</span><div class="bar"><i style="width:${Math.round(o.min / mx * 100)}%"></i></div><span class="v">${fmtTime(o.min)}</span></div>`; }).join('')}</div>
+      <p class="fine" style="margin-top:8px">Counts what you log from now on. Titles you mark from a poster or import have no date.</p></div>
+  </div>`;
+}
 function vHome() {
   const el = $('#v-home');
   if (isOut()) {
@@ -511,6 +555,7 @@ function vHome() {
     : '<p class="empty">Rate a film, or a season of a series, and your best ten line up here.</p>'}</div>
   <div class="sec"><h2>Flagged to watch <small>${flagged.length || ''}</small>${flagged.length ? go('flag', 'recent') : ''}</h2>${flagged.length ? '<div class="rail" id="rail-flag">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
     : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>
+  ${periodHTML(list)}
   <div class="sec two">
     <div><div class="h2"><h2>Time by category</h2></div><div class="bars">${['film', 'show', 'anime'].map(k =>
       `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${fmtTime(byK[k])}</span></div>`).join('')}</div></div>
@@ -572,11 +617,24 @@ function vList() {
   const g = $('#l-grid'), cnt = $('#l-count');
   if (isOut()) { cnt.textContent = ''; put(g, '<p class="empty" style="grid-column:1/-1">Sign in to see your list.</p>'); return; }
   if (!hasData()) { cnt.textContent = ''; put(g, '<p class="empty" style="grid-column:1/-1">Loading your list…</p>'); return; }
-  let l = entries().filter(({ e, m }) => (lf.k === 'all' || m.k === lf.k) && (lf.st === 'all' || (lf.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === lf.st)));
+  const names = listNames(), gs = {}, all = entries();
+  all.forEach(({ m }) => (m.g || []).forEach(g => { gs[g] = (gs[g] || 0) + 1; }));
+  if (lf.list && !names.some(x => x.n === lf.list)) { lf.list = ''; lf.ren = lf.del = false; }
+  if (lf.g && !gs[lf.g]) lf.g = '';
+  const gsel = $('#l-genre'), lsel = $('#l-list'), tools = $('#l-tools');
+  if (gsel) { put(gsel, '<option value="">Any genre</option>' + Object.keys(gs).sort().map(g => `<option value="${esc(g)}">${esc(g)} (${gs[g]})</option>`).join('')); gsel.value = lf.g; }
+  if (lsel) { put(lsel, '<option value="">All titles</option>' + names.map(x => `<option value="${esc(x.n)}">List: ${esc(x.n)} (${x.c})</option>`).join('')); lsel.value = lf.list; }
+  if (tools) put(tools, !lf.list ? '' : lf.ren ? `<input id="l-ren" maxlength="30" value="${esc(lf.list)}" aria-label="New name for the list" autocomplete="off"><button class="btn pri" data-act="lrensave">Save</button>`
+    : `<button class="btn" data-act="lren">Rename</button><button class="btn" data-act="ldel">${lf.del ? 'Tap again to delete' : 'Delete list'}</button>`);
+  const q = plain(lf.q), filtered = !!(q || lf.g || lf.list || lf.k !== 'all' || lf.st !== 'all');
+  const fb = $('#l-filt'), nf = (lf.st !== 'all') + !!lf.g + !!lf.list; if (fb) { fb.textContent = 'Filters' + (nf ? ' · ' + nf : ''); fb.classList.toggle('on', nf > 0); }
+  let l = all.filter(({ e, m }) => (lf.k === 'all' || m.k === lf.k) && (lf.st === 'all' || (lf.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === lf.st))
+    && (!lf.g || (m.g || []).includes(lf.g)) && (!lf.list || own(e.l, lf.list)) && (!q || plain(m.t).includes(q)));
+  const inOrder = lf.list && lf.sort === 'recent';
   const by = { recent: (a, b) => (b.e.u || 0) - (a.e.u || 0), az: (a, b) => a.m.t.localeCompare(b.m.t), rate: (a, b) => rating(b.e, b.m) - rating(a.e, a.m), year: (a, b) => (b.m.y || 0) - (a.m.y || 0) };
-  l.sort(by[lf.sort]);
-  cnt.textContent = l.length + (l.length === 1 ? ' title' : ' titles');
-  put(g, l.length ? l.map(x => card(x.key, x.m, 'w')).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>');
+  l.sort(inOrder ? (a, b) => (a.e.l[lf.list] || 0) - (b.e.l[lf.list] || 0) : by[lf.sort]);
+  cnt.textContent = l.length + (l.length === 1 ? ' title' : ' titles') + (inOrder && l.length > 1 ? ' · in the order you added them' : '');
+  put(g, l.length ? l.map(x => card(x.key, x.m, 'w')).join('') : `<p class="empty" style="grid-column:1/-1">${filtered && all.length ? 'Nothing in your list matches these filters.' : 'Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.'}</p>`);
 }
 async function loadUpcoming() {
   if (up.loaded || !hasTmdb) return; up.loaded = true;
@@ -616,7 +674,7 @@ function vUpcoming() {
 
 /* ---------- title sheet ---------- */
 async function openTitle(key) {
-  authMode = null; recOpen = false; cur = key; vSheet(); $('#sheet').scrollTop = 0;
+  authMode = null; recOpen = false; listOpen = false; wdOpen = false; cur = key; vSheet(); $('#sheet').scrollTop = 0;
   const [media, id] = split(key);
   if (!hasTmdb) return;
   try {
@@ -638,7 +696,7 @@ const sheetBody = () => { const b = $('#sheet-body'); b.__h = null; return b; };
 function vSheet(soft) {
   if (authMode) return vAuth();
   if (!cur) { $('#scrim').hidden = true; return; }
-  if (soft && document.activeElement && document.activeElement.closest('#sheet .sc, #sheet .recbox')) return;
+  if (soft && document.activeElement && document.activeElement.closest('#sheet .sc, #sheet .recbox, #sheet .lbox, #sheet .wdbox')) return;
   const key = cur, m = metaOf(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
@@ -651,18 +709,34 @@ function vSheet(soft) {
     ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? '<span class="pill muted">Watching</span>' : ''}
     ${m.on && rel ? '<span class="pill muted">Still airing</span>' : ''}</div>
     ${r ? `<div class="meta">Your rating: <b style="color:var(--accent)">★ ${fmtR(r)}</b>${ser && m.s.length > 1 ? ' (average of rated seasons)' : ''}</div>` : ''}
+    ${(ser ? s === 'done' : !!e.w) ? `<div class="meta">${ser ? 'Finished' : 'Watched'}: <b>${e.wd ? esc(fmtDate(e.wd)) : 'no date'}</b> <button class="lnk" data-act="wdtog" aria-expanded="${wdOpen}">${e.wd ? 'Change' : 'Set date'}</button></div>` : ''}
     ${cs ? `<div class="meta">New season: Season ${cs.n} starts ${esc(fmtDate(cs.d))}</div>` : ''}
     ${ser && m.next && m.next.d >= today() ? `<div class="meta">Next episode: ${esc(fmtDate(m.next.d))} (S${m.next.s} E${m.next.e})</div>` : ''}
   </div></div>`;
+  if (wdOpen && (ser ? s === 'done' : !!e.w)) h += `<div class="wdbox srow"><label class="fine" for="wd-in" style="margin:0">${ser ? 'The day you finished it' : 'The day you watched it'}</label><div class="lnew"><input type="date" id="wd-in" max="${today()}" value="${esc(e.wd || today())}"><button class="btn pri" data-act="wdsave" data-key="${key}">Save</button>${e.wd ? `<button class="btn" data-act="wdclear" data-key="${key}">No date</button>` : ''}</div></div>`;
   h += friendLines(key);
   if (x.overview) h += `<p class="over">${esc(x.overview)}</p>`;
+  if (x.wp !== undefined) {
+    const pv = p => `<span class="pv">${p.l ? `<img src="${IMG}w92${esc(p.l)}" alt="" loading="lazy">` : ''}${esc(p.n)}</span>`, wp = x.wp;
+    h += '<div class="wp"><b>Where to watch in ' + esc(regionName) + '</b>' + (wp && (wp.stream.length || wp.rent.length)
+      ? (wp.stream.length ? `<div class="pvs">${wp.stream.map(pv).join('')}</div>` : '') + (wp.rent.length ? `<div class="pvs"><span class="fine" style="margin:0">Rent or buy:</span>${wp.rent.map(pv).join('')}</div>` : '')
+        + `<span class="fine" style="margin:0;display:block">Streaming data by JustWatch.${wp.link ? ` <a href="${esc(wp.link)}" target="_blank" rel="noopener">All options</a>` : ''}</span>`
+      : `<span class="fine" style="margin:0;display:block">No streaming service is listed for ${esc(regionName)} yet.</span>`) + '</div>';
+  }
   h += `<div class="acts"><button class="btn${e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!e.f}">⚑ ${e.f ? 'Flagged' : 'Flag to watch'}</button>`;
   if (rel) {
     if (ser && m.s.length) h += `<button class="btn pri" data-act="all" data-key="${key}">Mark all watched</button><button class="btn" data-act="clear" data-key="${key}">Clear progress</button>`;
     else if (!ser) h += `<button class="btn${e.w ? ' on' : ' pri'}" data-act="watch" data-key="${key}">${e.w ? '✓ Watched (undo)' : 'Mark watched'}</button>`;
   }
   if (social.friends.length) h += `<button class="btn${recOpen ? ' on' : ''}" data-act="rectog">Recommend</button>`;
+  const inl = Object.keys(e.l || {});
+  if (user) h += `<button class="btn${listOpen || inl.length ? ' on' : ''}" data-act="ltog" aria-expanded="${listOpen}">☰ Lists${inl.length ? ' <small>' + inl.length + '</small>' : ''}</button>`;
+  if (x.yt) h += `<a class="btn" href="https://www.youtube.com/watch?v=${esc(x.yt)}" target="_blank" rel="noopener">▶ Trailer</a>`;
   h += '</div>';
+  if (listOpen && user) { const names = listNames();
+    h += `<div class="lbox srow"><div class="fine" style="margin:0 0 6px">${names.length ? 'Tap a list to add or remove this title' : 'You have no lists yet. Name your first one, for example a watch order.'}</div>`
+      + (names.length ? `<div class="acts" style="margin:0 0 8px">${names.map(l => `<button class="btn${own(e.l, l.n) ? ' on' : ''}" data-act="lset" data-key="${key}" data-name="${esc(l.n)}" aria-pressed="${own(e.l, l.n)}">${own(e.l, l.n) ? '✓ ' : ''}${esc(l.n)}</button>`).join('')}</div>` : '')
+      + `<div class="lnew"><input id="list-new" maxlength="30" placeholder="New list name" aria-label="New list name" autocomplete="off"><button class="btn pri" data-act="lnew" data-key="${key}">Add</button></div></div>`; }
   if (recOpen && social.friends.length) h += `<div class="recbox srow"><label class="fine" for="rec-note" style="margin:0">Add a note (optional), then pick a friend</label><input id="rec-note" maxlength="280" autocomplete="off" style="width:100%;min-height:38px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;margin:6px 0"><div class="acts" style="margin:0">${social.friends.map(id => social.recAll.some(r => r.from_user === user.id && r.to_user === id && recKey(r) === key) ? `<button class="btn" disabled>✓ Sent to ${esc(nameOf(id))}</button>` : `<button class="btn pri" data-act="recsend" data-id="${id}" data-key="${key}">Send to ${esc(nameOf(id))}</button>`).join('')}</div></div>`;
   if (rel && !ser) h += `<div class="rate" role="group" aria-label="Your rating"><span>Rate</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button class="${e.r === n ? 'on' : ''}" data-act="rate" data-key="${key}" data-n="${n}" aria-pressed="${e.r === n}">${n}</button>`).join('')}</div>`;
   if (rel && ser) h += m.s.map(sn => {
@@ -737,7 +811,7 @@ function vAuth() {
   });
 }
 function vWho() {
-  const w = $('#who'), n = social.incoming.length + recInbox().length;
+  const w = $('#who'), n = social.incoming.length + recInbox().length + replyNew().length;
   document.body.classList.toggle('signed-in', !!user || (!authReady && cached));
   document.querySelectorAll('.tabbar .dot').forEach(d => { d.hidden = !n; d.textContent = n || ''; });
   if (!sb) { put(w, ''); return; }
@@ -841,7 +915,11 @@ async function importGo() {
 let editName = false, profile = null, friendId = null, recOpen = false, socialMsg = '';
 const social = { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recAll: [] };
 // ---- recommendations between friends: an inbox, a log of what you sent, and one thread per friend
-const REC_COLS = 'id,from_user,to_user,media,tmdb_id,title,poster,kind,note,created_at';
+const REC_COLS = 'id,from_user,to_user,media,tmdb_id,title,poster,kind,note,created_at,reply,replied_at';
+const RSEEN = 'wl-reply-seen', replyHot = new Set(); let replyOpen = 0, replySeen = 0;
+try { replySeen = Number(localStorage.getItem(RSEEN)) || 0; } catch (err) { replySeen = 0; }
+const replyNew = () => recSent().filter(r => r.reply && r.replied_at && Date.parse(r.replied_at) > replySeen);   // replies to what I sent that I have not looked at on this device
+function replyLooked() { const nw = replyNew(); if (!nw.length) return; nw.forEach(r => replyHot.add(r.id)); replySeen = Math.max(Date.now(), ...nw.map(r => Date.parse(r.replied_at) || 0)); try { localStorage.setItem(RSEEN, String(replySeen)); } catch (err) { /* blocked */ } setTimeout(vWho, 0); }
 let recMore = false;
 const recKey = r => keyOf(r.media, r.tmdb_id);
 const recLite = r => ({ t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' });
@@ -915,6 +993,41 @@ function statsOf(list) {
   return { min, done, eps, films, avg: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0 };
 }
 const listOf = map => Object.entries(map || {}).map(([key, e]) => ({ key, e, m: e.m })).filter(x => x.m && x.m.t);
+let bkPending = null, bkMsg = '';
+function giveFile(name, text, type) {   // on a phone this opens the share sheet (Save to Files); on a computer it downloads
+  const touch = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (touch && navigator.share && navigator.canShare && typeof File === 'function') {
+    for (const t of [type, 'text/plain']) { const f = new File([text], name, { type: t }); if (navigator.canShare({ files: [f] })) { navigator.share({ files: [f] }).catch(() => {}); return 'shared'; } }
+  }
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type })); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return 'saved';
+}
+function backupJSON() { return JSON.stringify({ app: 'watchlog', v: 1, at: new Date().toISOString(), entries: Object.entries(mine).map(([key, data]) => ({ key, data })) }); }
+function backupCSV() {
+  const cell = v => { let t = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const rows = [['Title', 'Type', 'Year', 'Status', 'My rating', 'Watched', 'Out of', 'Minutes watched', 'Finished on', 'Lists', 'Link']];
+  entries().sort((a, b) => a.m.t.localeCompare(b.m.t)).forEach(({ key, e, m }) => { const [media, id] = split(key), st = stateOf(e, m);
+    rows.push([m.t, KIND[m.k] || '', m.y || '', st === 'done' ? 'Completed' : st === 'watching' ? 'Watching' : e.f ? 'Flagged' : 'In list', fmtR(rating(e, m)), seen(e, m), isSeries(m) ? totalEps(m) : 1, Math.round(minutes(e, m)), e.wd || '', Object.keys(e.l || {}).join('; '), 'https://www.themoviedb.org/' + media + '/' + id]); });
+  return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+}
+function backupRead(text) {   // only well-formed entries are accepted from a file
+  let d; try { d = JSON.parse(text); } catch (err) { return null; }
+  if (!d || d.app !== 'watchlog' || !Array.isArray(d.entries)) return null;
+  const rows = d.entries.filter(x => x && /^(movie|tv)-\d{1,9}$/.test(x.key) && x.data && typeof x.data === 'object' && !Array.isArray(x.data) && x.data.m && typeof x.data.m.t === 'string' && JSON.stringify(x.data).length < 60000).slice(0, 5000);
+  return rows.length ? { rows, when: fmtDate(String(d.at || '').slice(0, 10)) || 'an unknown day' } : null;
+}
+async function backupRestore() {
+  const p = bkPending; if (!p || !user || !loaded) return; const me = user.id, now = new Date().toISOString(); let done = 0;
+  bkPending = null; bkMsg = 'Restoring…'; vProfile();
+  for (let i = 0; i < p.rows.length; i += 100) {
+    const part = p.rows.slice(i, i + 100).map(x => { const [media, id] = split(x.key); return { user_id: me, media, tmdb_id: id, data: x.data, updated_at: now }; });
+    const r = await sb.from('entries').upsert(part);
+    if (r.error) { bkMsg = 'Stopped after ' + done + ' titles: ' + r.error.message; vProfile(); return; }
+    done += part.length;
+  }
+  await loadMine(true);
+  bkMsg = 'Restored ' + done + ' titles from the backup.'; toast(bkMsg); paint(true);
+}
 function vProfile() {
   const el = $('#v-profile');
   if (!user) { put(el, authReady ? '<div class="sec"><h2>Profile</h2><p class="empty">Sign in to set up your profile and add friends.</p><div class="acts"><button class="btn pri" data-act="login">Sign in</button></div></div>' : '<p class="empty sk">Loading…</p>'); return; }
@@ -950,13 +1063,17 @@ function vProfile() {
         return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">From ${esc(nameOf(r.from_user))}${r.note ? ': ' + esc(r.note) : ''}${mine[key] ? ' · already in your list' : ''}</span></div><span class="acts" style="margin:0">${recBtns(r)}</span></div>`; }).join('') + '</div>'
         : `<p class="empty">Nothing new. When a friend recommends a title, it shows up here.</p>`}</div>`;
       const sn = sent.length ? `<div class="sec" id="rec-sent"><h2>You recommended <small>${sent.length}</small></h2><div class="ulist">` + sent.slice(0, recMore ? sent.length : 5).map(r => { const key = recKey(r), o = recLite(r), st = recStatus(r);
-        return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">To ${esc(nameOf(r.to_user))} · ${esc(recWhen(r))}${r.note ? ' · \u201c' + esc(r.note) + '\u201d' : ''}</span><span class="nt rst ${st.c}">${esc(st.t)}</span></div>`
+        return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">To ${esc(nameOf(r.to_user))} · ${esc(recWhen(r))}${r.note ? ' · \u201c' + esc(r.note) + '\u201d' : ''}</span><span class="nt rst ${st.c}">${esc(st.t)}</span>${r.reply ? `<span class="nt rp">↩ ${esc(nameOf(r.to_user))}: ${esc(r.reply)}${replyHot.has(r.id) || (r.replied_at && Date.parse(r.replied_at) > replySeen) ? ' <span class="pill done">New</span>' : ''}</span>` : ''}</div>`
           + (social.friends.includes(r.to_user) ? `<button class="btn" data-act="friend" data-id="${r.to_user}" data-tab="recs" aria-label="Open the thread with ${esc(nameOf(r.to_user))}">Thread</button>` : '<span></span>') + '</div>'; }).join('') + '</div>'
         + (sent.length > 5 ? `<div class="acts" style="margin-bottom:0"><button class="btn" data-act="recmore">${recMore ? 'Show fewer' : 'View all ' + sent.length}</button></div>` : '') + '</div>' : '';
       h += (inbox.length ? rc : '') + fr + (inbox.length ? '' : rc) + sn + nameForm;
+      if (view === 'profile') replyLooked();
     }
   }
-  h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
+  h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>
+    <div class="sec"><h2>Backup</h2><p class="fine" style="margin:0 0 10px">Keep a copy of your list outside this app. A backup file holds everything: progress, ratings, dates and lists.</p>
+    ${bkPending ? `<div class="srow" style="margin-bottom:10px"><b>Backup from ${esc(bkPending.when)} with ${bkPending.rows.length} titles</b><p class="fine" style="margin:4px 0 8px">Restoring puts these titles back. A title already in your list is replaced by the backup\u2019s version. Nothing is deleted.</p><div class="acts" style="margin:0"><button class="btn pri" data-act="bkgo">Restore now</button><button class="btn" data-act="bkcancel">Cancel</button></div></div>` : ''}
+    <div class="acts" style="margin:0"><button class="btn pri" data-act="bkjson">Save a backup</button><button class="btn" data-act="bkcsv">Export spreadsheet</button><button class="btn" data-act="bkpick">Restore a backup</button></div><p class="fine" id="bk-msg">${esc(bkMsg)}</p></div>`;
   put(el, h);
 }
 function fcard(key, e, m) {
@@ -970,6 +1087,7 @@ function fcard(key, e, m) {
 }
 function vFriend() {
   const el = $('#v-friend');
+  if (document.activeElement && document.activeElement.id === 'rp-in' && el.contains(document.activeElement)) return;   // do not redraw under someone typing a reply
   if (!user || !friendId || !social.friends.includes(friendId)) { el.innerHTML = '<p class="empty">Open a friend from your profile to see their list.</p><div class="acts"><a class="btn" href="#profile" style="text-decoration:none">Back to profile</a></div>'; return; }
   const list = listOf(frEntries[friendId]), s = statsOf(list), both = list.filter(x => mine[x.key] && mine[x.key].m && stateOf(x.e, x.m) === 'done' && stateOf(mine[x.key], mine[x.key].m) === 'done').length;
   let l = list.filter(({ e, m }) => ffilt.st === 'all' || (ffilt.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === ffilt.st));
@@ -983,8 +1101,12 @@ function vFriend() {
   const thread = th.length ? '<div class="thread">' + th.map(r => { const key = recKey(r), o = recLite(r), me = r.from_user === user.id, st = recStatus(r);
     return `<div class="msg ${me ? 'me' : 'them'}"><div class="mw">${me ? 'You' : esc(fn)} · ${esc(recWhen(r))}</div><div class="bub"><div class="mt" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o, 1)}<div><b>${esc(o.t)}</b><span class="pill ${o.k}">${KIND[o.k]}</span></div></div>`
       + (r.note ? `<p class="mn">${esc(r.note)}</p>` : '') + `<div class="ms rst ${st.c}">${esc(st.t)}</div>`
-      + (me ? `<div class="acts"><button class="btn" data-act="recdel" data-id="${r.id}" aria-label="Unsend ${esc(o.t)}">Unsend</button></div>` : recBtns(r) ? `<div class="acts">${recBtns(r)}</div>` : '') + '</div></div>'; }).join('') + '</div>'
+      + (r.reply ? `<div class="rp"><b>${me ? esc(fn) : 'You'} replied:</b> ${esc(r.reply)}</div>` : '')
+      + (me ? `<div class="acts"><button class="btn" data-act="recdel" data-id="${r.id}" aria-label="Unsend ${esc(o.t)}">Unsend</button></div>`
+        : replyOpen === r.id ? `<div class="lnew rpbox"><input id="rp-in" maxlength="280" value="${esc(r.reply || '')}" placeholder="Write a reply" aria-label="Reply to ${esc(fn)}" autocomplete="off"><button class="btn pri" data-act="rpsave" data-id="${r.id}">Send</button></div>`
+        : `<div class="acts">${recBtns(r)}<button class="btn" data-act="rptog" data-id="${r.id}">${r.reply ? 'Edit reply' : 'Reply'}</button></div>`) + '</div></div>'; }).join('') + '</div>'
     : `<p class="empty">No recommendations between you and ${esc(fn)} yet.</p>`;
+  if (ffilt.tab === 'recs') replyLooked();
   el.innerHTML = `<div class="acts" style="margin-top:0"><a class="btn" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center">‹ Profile</a></div>
     <div class="sec"><h2>${esc(nameOf(friendId))}</h2>
     ${ffilt.tab === 'recs' ? '' : tiles}</div>
@@ -1003,7 +1125,7 @@ function friendLines(key) {
     if (what) out.push(`<div class="meta"><b>${esc(nameOf(id))}</b> ${what}${r ? ' · ★ ' + fmtR(r) : ''}</div>`);
   }
   if (user) for (const r of social.recAll) if (recKey(r) === key) out.push(r.from_user === user.id
-    ? `<div class="meta">You recommended this to <b>${esc(nameOf(r.to_user))}</b> · ${esc(recWhen(r))}${r.note ? ' · \u201c' + esc(r.note) + '\u201d' : ''}</div>`
+    ? `<div class="meta">You recommended this to <b>${esc(nameOf(r.to_user))}</b> · ${esc(recWhen(r))}${r.note ? ' · \u201c' + esc(r.note) + '\u201d' : ''}${r.reply ? ' · reply: \u201c' + esc(r.reply) + '\u201d' : ''}</div>`
     : `<div class="meta"><b>${esc(nameOf(r.from_user))}</b> recommended this to you${r.note ? ': \u201c' + esc(r.note) + '\u201d' : ''}</div>`);
   return out.join('');
 }
@@ -1036,6 +1158,13 @@ async function socialAct(act, b) {
     await sb.from('friendships').delete().eq('requester', me).eq('addressee', id);
     await sb.from('friendships').delete().eq('requester', id).eq('addressee', me);
     if (friendId === id) { friendId = null; location.hash = 'profile'; } say('Removed.');
+  } else if (act === 'rpsave') {
+    const text = (($('#rp-in') || {}).value || '').trim().slice(0, 280);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const r = await sb.from('recs').update({ reply: text, replied_at: new Date().toISOString() }).eq('id', Number(id));
+    toast(r.error ? 'Couldn\u2019t send the reply: ' + r.error.message : text ? 'Reply sent.' : 'Reply removed.');
+    if (!r.error) replyOpen = 0;
+    await loadRecs(); return;
   } else if (act === 'recdel') {
     const r = await sb.from('recs').delete().eq('id', Number(id));
     toast(r.error ? 'Couldn\u2019t remove it: ' + r.error.message : 'Removed.');
@@ -1062,7 +1191,17 @@ function save(key) {
   inflight[key] = Promise.resolve(q).then(r => { if (r && r.error) toast('Couldn\u2019t save: ' + r.error.message); }, () => toast('Couldn\u2019t save. Check your connection.'))
     .then(() => { delete inflight[key]; cacheSoon(); if (dirty[key]) { delete dirty[key]; save(key); } });
 }
-async function mutate(key, fn) {
+function trackDates(e, m, was, wasDone, quiet) {   // e.a = { 'YYYY-MM': episodes or films logged that month }, e.wd = the day it was finished
+  const now = seen(e, m), d = now - was;
+  if (now <= 0) { delete e.a; delete e.wd; return; }
+  const live = d > 0 && d <= 3 && !quiet;   // a few at a time means watching now; bulk marking is history and gets no date
+  if (live) { const ym = today().slice(0, 7); e.a = e.a || {}; e.a[ym] = (Number(e.a[ym]) || 0) + d; }
+  else if (d < 0 && e.a) { let left = -d; Object.keys(e.a).sort().reverse().forEach(k => { const t = Math.min(left, Number(e.a[k]) || 0); e.a[k] -= t; left -= t; if (!(e.a[k] > 0)) delete e.a[k]; }); }
+  const done = stateOf(e, m) === 'done';
+  if (!done) delete e.wd; else if (!wasDone && live) e.wd = today();
+  if (e.a && !Object.keys(e.a).length) delete e.a;
+}
+async function mutate(key, fn, quiet) {
   if (!sb) { toast('Saving isn\u2019t set up yet. Finish the setup first.'); return; }
   if (!settled()) { toast('Syncing your list…'); await waitReady(); }
   if (!user) { authMode = 'in'; vAuth(); toast('Sign in to keep your list.'); return; }
@@ -1070,13 +1209,31 @@ async function mutate(key, fn) {
   let m = metaOf(key);
   if (!m) { const [media, id] = split(key); try { m = await fetchMeta(media, id); } catch (err) { toast(err.message || 'Couldn\u2019t load that title.'); return; } }
   const e = JSON.parse(JSON.stringify(mine[key] || {}));
+  const was = mine[key] ? seen(mine[key], m) : 0, wasDone = !!mine[key] && stateOf(mine[key], m) === 'done';
   fn(e, m);
+  trackDates(e, m, was, wasDone, quiet);
+  if (e.l && !Object.keys(e.l).length) delete e.l;
   if (!e.f) delete e.f; if (!e.w) delete e.w; if (!e.r) delete e.r;
   if (e.s) { for (const k in e.s) { const x = e.s[k]; delete x.e; if (!x.w || !x.w.length) delete x.w; if (!x.r) delete x.r; if (!Object.keys(x).length) delete e.s[k]; } if (!Object.keys(e.s).length) delete e.s; }
   delete e.u; delete e.m;
   if (e.rk && !e.rk.length) delete e.rk;
-  if (Object.keys(e).some(k => k !== 'rk')) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
+  if (Object.keys(e).some(k => !['rk', 'a', 'wd'].includes(k))) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
   save(key); paint();
+}
+/* ---------- custom lists: kept inside each list entry (e.l = { name: when added }), so they sync and back up with the list itself ---------- */
+let listOpen = false, wdOpen = false;
+const listNames = () => { const c = {}; entries().forEach(({ e }) => Object.keys(e.l || {}).forEach(n => { c[n] = (c[n] || 0) + 1; })); return Object.keys(c).sort((a, b) => a.localeCompare(b)).map(n => ({ n, c: c[n] })); };
+const cleanListName = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+function listBulk(old, to) {   // rename a list (to = new name) or delete it (to = null) across every title in it
+  let n = 0;
+  entries().forEach(({ key, e }) => {
+    if (!own(e.l, old)) return; n++;
+    const v = e.l[old]; delete e.l[old]; if (to && !own(e.l, to)) e.l[to] = v;
+    if (!Object.keys(e.l).length) delete e.l;
+    if (!Object.keys(e).some(k => !['rk', 'a', 'wd', 'u', 'm'].includes(k))) delete mine[key];
+    save(key);
+  });
+  cacheSoon(); paint(); return n;
 }
 const seasonOf = (e, n) => { e.s = e.s || {}; e.s[n] = e.s[n] || {}; return e.s[n]; };
 function tapEpisode(key, n, i) {
@@ -1124,7 +1281,7 @@ function route() {
   if (view !== prev) scrollTo(0, 0);
 }
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
-function closeSheet() { cur = null; authMode = null; recOpen = false; openS.clear(); $('#scrim').hidden = true; }
+function closeSheet() { cur = null; authMode = null; recOpen = false; listOpen = false; wdOpen = false; openS.clear(); $('#scrim').hidden = true; }
 
 document.addEventListener('click', ev => {
   if (ev.target.id === 'scrim') { closeSheet(); return; }
@@ -1157,7 +1314,7 @@ document.addEventListener('click', ev => {
     if (!isSeries(m)) { e.w = e.w ? 0 : 1; return; }
     const done = stateOf(e, m) === 'done';
     outSeasons(m).forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
-  });
+  }, true);   // marked from a poster wall: treated as something seen before, so no date
   else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; ffilt.tab = b.dataset.tab || 'list'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
   else if (act === 'gofy') { disc.k = 'foryou'; disc.q = ''; $('#q').value = ''; disc.items = []; if (view === 'discover') loadDiscover(true); }
@@ -1170,10 +1327,43 @@ document.addEventListener('click', ev => {
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
   else if (act === 'recadd' || act === 'recgot') { const k = b.dataset.key, rid = Number(b.dataset.id), fresh = !mine[k];   // the recommendation stays in the thread; my list entry remembers I dealt with it
     mutate(k, e => { if (fresh) e.f = 1; e.rk = [...new Set([...(Array.isArray(e.rk) ? e.rk : []), rid])]; }).then(() => { if (fresh && mine[k]) toast('Added to your list, flagged to watch.'); }); }
+  else if (act === 'lfilt') { const f = b.closest('.filters'), on = f.classList.toggle('open'); b.setAttribute('aria-expanded', on); }
+  else if (act === 'lren') { lf.ren = true; lf.del = false; vList(); const i = $('#l-ren'); if (i) { i.focus(); i.select(); } }
+  else if (act === 'lrensave') { const to = cleanListName(($('#l-ren') || {}).value), old = lf.list;
+    if (!to || to.startsWith('__')) { toast('Type a name for the list first.'); return; }
+    lf.ren = false; if (to !== old) { lf.list = to; listBulk(old, to); toast('List renamed.'); } else vList(); }
+  else if (act === 'ldel') { if (!lf.del) { lf.del = true; vList(); return; } const old = lf.list; lf.list = ''; lf.del = false; const n = listBulk(old, null); toast('Deleted the list \u201c' + old + '\u201d. The ' + n + ' titles stay in your list if you flagged, watched or rated them.'); }
+  else if (act === 'ltog') { listOpen = !listOpen; vSheet(); }
+  else if (act === 'lset') { const name = b.dataset.name; mutate(key, e => { e.l = e.l || {}; if (own(e.l, name)) delete e.l[name]; else e.l[name] = Date.now(); }, true); }
+  else if (act === 'lnew') { const name = cleanListName(($('#list-new') || {}).value);
+    if (!name || name.startsWith('__')) { toast('Type a name for the list first.'); return; }
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    mutate(key, e => { e.l = e.l || {}; if (!own(e.l, name)) e.l[name] = Date.now(); }, true).then(() => { if (mine[key] && own(mine[key].l, name)) toast('Added to \u201c' + name + '\u201d. Find it under My list.'); }); }
+  else if (act === 'wdtog') { wdOpen = !wdOpen; vSheet(); }
+  else if (act === 'wdsave') { const v = ($('#wd-in') || {}).value || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > today()) { toast('Pick a day that is not in the future.'); return; }
+    wdOpen = false; if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    mutate(key, (e, m) => { e.wd = v; if (!isSeries(m)) e.a = { [v.slice(0, 7)]: 1 }; }, true); }
+  else if (act === 'wdclear') { wdOpen = false; mutate(key, (e, m) => { delete e.wd; if (!isSeries(m)) delete e.a; }, true); }
   else if (act === 'ftab') { ffilt.tab = b.dataset.k; vFriend(); }
   else if (act === 'recmore') { recMore = !recMore; vProfile(); if (!recMore) { const el = document.getElementById('rec-sent'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); } }
-  else if (['fraccept', 'frremove', 'recdel', 'recsend'].includes(act)) socialAct(act, b);
-  else if (act === 'goto') { lf.k = 'all'; lf.st = b.dataset.st || 'all'; lf.sort = b.dataset.sort || 'recent'; $('#l-status').value = lf.st; $('#l-sort').value = lf.sort; }
+  else if (act === 'bkjson' || act === 'bkcsv') {
+    if (!user || !loaded) { toast('Your list is still loading. Try again in a moment.'); return; }
+    const csv = act === 'bkcsv', how = giveFile('watchlog-' + (csv ? 'list-' : 'backup-') + today() + (csv ? '.csv' : '.json'), csv ? backupCSV() : backupJSON(), csv ? 'text/csv' : 'application/json');
+    bkMsg = (csv ? 'Spreadsheet' : 'Backup') + ' of ' + entries().length + ' titles ' + (how === 'shared' ? 'ready: choose Save to Files, or send it to yourself.' : 'downloaded.'); const el = $('#bk-msg'); if (el) el.textContent = bkMsg;
+  }
+  else if (act === 'bkpick') {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json,text/plain'; inp.style.display = 'none'; document.body.appendChild(inp);
+    inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+      if (f.size > 20e6) { bkMsg = 'That file is too large to be a Watchlog backup.'; vProfile(); return; }
+      f.text().then(t => { bkPending = backupRead(t); bkMsg = bkPending ? '' : 'That file is not a Watchlog backup. Choose a file saved with "Save a backup".'; vProfile(); }, () => { bkMsg = 'Couldn\u2019t read that file.'; vProfile(); }); });
+    inp.click();
+  }
+  else if (act === 'bkgo') backupRestore();
+  else if (act === 'bkcancel') { bkPending = null; bkMsg = ''; vProfile(); }
+  else if (act === 'rptog') { const id = Number(b.dataset.id); replyOpen = replyOpen === id ? 0 : id; vFriend(); const i = $('#rp-in'); if (i) i.focus(); }
+  else if (['fraccept', 'frremove', 'recdel', 'recsend', 'rpsave'].includes(act)) socialAct(act, b);
+  else if (act === 'goto') { lf.k = 'all'; lf.st = b.dataset.st || 'all'; lf.sort = b.dataset.sort || 'recent'; lf.q = lf.g = lf.list = ''; $('#l-status').value = lf.st; $('#l-sort').value = lf.sort; if ($('#l-q')) $('#l-q').value = ''; }
   else if (act === 'impfind') importFind();
   else if (act === 'impgo') importGo();
   else if (act === 'goadd') { location.hash = 'discover'; setTimeout(() => $('#q').focus(), 50); }
@@ -1191,6 +1381,8 @@ document.addEventListener('change', ev => {
   else if (el.id === 'd-sort') { disc.sort = el.value; loadDiscover(true); }
   else if (el.id === 'l-status') { lf.st = el.value; vList(); }
   else if (el.id === 'l-sort') { lf.sort = el.value; vList(); }
+  else if (el.id === 'l-genre') { lf.g = el.value; vList(); }
+  else if (el.id === 'l-list') { lf.list = el.value; lf.ren = lf.del = false; vList(); }
 });
 let qT; $('#q').addEventListener('input', ev => { disc.q = ev.target.value; clearTimeout(qT); qT = setTimeout(() => loadDiscover(true), 350); });
 document.addEventListener('submit', ev => {
@@ -1210,6 +1402,17 @@ function setupNotice() {
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
 { const ds = $('#d-sort'), tr = ds && ds.querySelector('[value="trending"]'); if (tr && !ds.querySelector('[value="new"]')) tr.insertAdjacentHTML('afterend', '<option value="new">New</option>'); }
+{ const f = document.querySelector('#v-list .filters');   // search, genre and custom-list filters for My list
+  if (f && !$('#l-q')) {
+    const old = f.querySelector('.frow'); if (old) old.classList.add('fx');
+    (f.querySelector('.chips') || f).insertAdjacentHTML('afterend', '<div class="frow sq"><input id="l-q" type="search" enterkeyhint="search" placeholder="Search your list" aria-label="Search your list" autocomplete="off" autocorrect="off" spellcheck="false"><button class="btn" id="l-filt" data-act="lfilt" aria-expanded="false">Filters</button></div>');
+    f.insertAdjacentHTML('beforeend', '<div class="frow three fx"><select id="l-genre" aria-label="Genre"><option value="">Any genre</option></select><select id="l-list" aria-label="Custom list"><option value="">All titles</option></select></div><div class="fx" id="l-tools"></div>');
+  }
+  let t; const lq = $('#l-q'); if (lq) { lq.addEventListener('input', ev => { lf.q = ev.target.value; clearTimeout(t); t = setTimeout(vList, 150); }); lq.addEventListener('keydown', ev => { if (ev.key === 'Enter') ev.target.blur(); }); } }
+document.addEventListener('keydown', ev => {   // Enter in the small inline boxes presses their button
+  if (ev.key !== 'Enter' || !ev.target || !['list-new', 'l-ren', 'rp-in'].includes(ev.target.id)) return;
+  ev.preventDefault(); const btn = ev.target.parentElement && ev.target.parentElement.querySelector('button'); if (btn) btn.click();
+});
 { const chips = document.querySelector('#v-discover .chips'); if (chips && !chips.querySelector('[data-k="foryou"]')) chips.insertAdjacentHTML('afterbegin', '<button class="chip" data-act="dk" data-k="foryou">For you</button>'); }
 
 /* ---------- app-like behaviour ---------- */
