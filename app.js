@@ -122,10 +122,11 @@ const metaOf = key => metaCache[key] || (mine[key] && mine[key].m) || null;
 /* ---------- ratings: IMDb (through OMDb) when a key is set, otherwise TMDB's own score ---------- */
 const hasOmdb = !!(C.OMDB_API_KEY || '').trim();
 const SCORES = 'wl-scores-v1', DAY = 864e5;
-let scores = {}, omdbOff = false, scoreT;   // scores[key] = [value, source, time]; source 1 = IMDb, 0 = TMDB, 2 = TMDB because IMDb has no rating
+let scores = {}, omdbOff = false, scoreT;   // scores[key] = [value, source, time, AniList id (0 = looked, no sure match), AniList seasons]; source 1 = IMDb, 0 = TMDB, 2 = TMDB because IMDb has no rating, 3 = AniList
 try { scores = JSON.parse(localStorage.getItem(SCORES) || '{}') || {}; } catch (err) { scores = {}; }
 const saveScores = () => { clearTimeout(scoreT); scoreT = setTimeout(() => { try { localStorage.setItem(SCORES, JSON.stringify(scores)); } catch (err) { /* storage full or blocked */ } }, 1000); };
-const scoreStale = sc => !sc || Date.now() - sc[2] > 7 * DAY || (hasOmdb && !omdbOff && sc[1] === 0);
+const isAnimeKey = key => (lite[key] || metaOf(key) || {}).k === 'anime';
+const scoreStale = (sc, key) => !sc || Date.now() - sc[2] > 7 * DAY || (hasOmdb && !omdbOff && sc[1] === 0) || (sc[3] === undefined && aniOk() && isAnimeKey(key));
 const scoreInner = v => v ? '<i>★</i>' + v.toFixed(1) : '';
 function scoreHTML(key, fallback) {
   const sc = scores[key], v = sc ? sc[0] : Math.round((Number(fallback) || 0) * 10) / 10;
@@ -133,10 +134,19 @@ function scoreHTML(key, fallback) {
 }
 function scoreLine(key) {   // for the title sheet: says where the number comes from
   const sc = scores[key], x = extra[key] || {}, v = sc ? sc[0] : Math.round((x.vote || 0) * 10) / 10;
-  return v ? ' · <i>★</i> ' + (sc && sc[1] === 1 ? 'IMDb ' : 'TMDB ') + v.toFixed(1) : '';
+  return v ? ' · <i>★</i> ' + (sc && sc[1] === 3 ? 'AniList ' : sc && sc[1] === 1 ? 'IMDb ' : 'TMDB ') + v.toFixed(1) : '';
+}
+function showScore(key, val) {
+  document.querySelectorAll('.sc[data-sk="' + key + '"]').forEach(el => { el.innerHTML = scoreInner(val); el.classList.remove('off'); });
+  document.querySelectorAll('.rs[data-sr="' + key + '"]').forEach(el => { el.innerHTML = scoreLine(key); });
 }
 async function fetchScore(key) {
-  const [media, id] = split(key);
+  const [media, id] = split(key); let tried;
+  if (isAnimeKey(key) && aniOk()) {   // anime: ask AniList first; anything else, or no sure match, uses the usual sources
+    const a = await aniLookup(key);
+    if (a && a.v) { scores[key] = [a.v, 3, Date.now(), a.id, a.cs]; saveScores(); showScore(key, a.v); if (cur === key && !authMode) vSheet(true); return; }
+    if (a !== undefined) tried = 1;
+  }
   await fetchMeta(media, id);   // gives TMDB's score and the IMDb id
   const x = extra[key] || {}; let val = Math.round((x.vote || 0) * 10) / 10, src = 0;
   if (hasOmdb && !omdbOff) {
@@ -148,9 +158,8 @@ async function fetchScore(key) {
     } catch (err) { src = 0; }
   }
   if (!val) return;
-  scores[key] = [val, src, Date.now()]; saveScores();
-  document.querySelectorAll('.sc[data-sk="' + key + '"]').forEach(el => { el.innerHTML = scoreInner(val); el.classList.remove('off'); });
-  document.querySelectorAll('.rs[data-sr="' + key + '"]').forEach(el => { el.innerHTML = scoreLine(key); });
+  scores[key] = tried ? [val, src, Date.now(), 0] : [val, src, Date.now()]; saveScores();
+  showScore(key, val);
 }
 const scoreQ = [], scoreBusy = new Set(); let scoreActive = 0;
 function pumpScores() {
@@ -159,14 +168,130 @@ function pumpScores() {
 const scoreIO = hasTmdb && 'IntersectionObserver' in window ? new IntersectionObserver(list => list.forEach(en => {
   if (!en.isIntersecting) return;
   const el = en.target, key = el.dataset.sk; scoreIO.unobserve(el);
-  if (!scoreStale(scores[key]) || scoreBusy.has(key)) return;
-  if ((!hasOmdb || omdbOff) && !el.classList.contains('off')) return;   // TMDB's score is already showing and no IMDb lookup is possible
+  if (!scoreStale(scores[key], key) || scoreBusy.has(key)) return;
+  if ((!hasOmdb || omdbOff) && !el.classList.contains('off') && !(aniOk() && isAnimeKey(key))) return;   // TMDB's score is already showing and no IMDb lookup is possible
   scoreBusy.add(key); scoreQ.push(key); pumpScores();
 }), { rootMargin: '300px' }) : null;
 if (scoreIO) {   // look up ratings only for posters that come into view
   let pending = 0;
   const watch = () => { pending = 0; document.querySelectorAll('.sc[data-sk]:not([data-w])').forEach(el => { el.dataset.w = '1'; scoreIO.observe(el); }); };
   new MutationObserver(() => { if (!pending) pending = setTimeout(watch, 60); }).observe(document.body, { childList: true, subtree: true });
+}
+
+/* ---------- AniList: anime scores, this season's trending and anime picks.
+   TMDB stays the only catalogue; AniList is only asked about titles, and its answers are mapped back to TMDB titles ---------- */
+const ANI_URL = 'https://graphql.anilist.co', ANIMAP = 'wl-animap-v1', ANITREND = 'wl-anitrend-v1';
+const ANI_F = 'id title{romaji english} synonyms format averageScore startDate{year month}';
+let aniOffUntil = 0, aniChain = Promise.resolve(), aniMap = {}, aniMapT;
+const aniTimes = [];
+try { aniMap = JSON.parse(localStorage.getItem(ANIMAP) || '{}') || {}; } catch (err) { aniMap = {}; }
+const aniOk = () => hasTmdb && Date.now() > aniOffUntil;
+function ani(query, variables) {   // one request at a time, at most 24 a minute (AniList allows 30), and a pause whenever it says it is busy
+  const run = async () => {
+    if (!aniOk()) throw new Error('AniList is resting');
+    const now = Date.now(); while (aniTimes.length && now - aniTimes[0] > 6e4) aniTimes.shift();
+    const wait = aniTimes.length >= 24 ? 6e4 - (now - aniTimes[0]) + 200 : Math.max(0, 400 - (now - (aniTimes[aniTimes.length - 1] || 0)));
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    aniTimes.push(Date.now());
+    let r;
+    try { r = await fetch(ANI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query, variables: variables || {} }) }); }
+    catch (err) { aniOffUntil = Date.now() + 6e4; throw err; }
+    if (r.status === 429) { aniOffUntil = Date.now() + (Number(r.headers.get('Retry-After')) || 60) * 1000 + 500; throw new Error('AniList is busy'); }
+    if (!r.ok) { aniOffUntil = Date.now() + (r.status === 403 ? 30 : 5) * 6e4; throw new Error('AniList ' + r.status); }
+    const d = await r.json(); if (!d || !d.data) throw new Error('AniList sent nothing'); return d.data;
+  };
+  const p = aniChain.then(run, run); aniChain = p.catch(() => {}); return p;
+}
+const aniNorm = t => String(t || '').replace(/×/g, 'x').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/\(\d{4}\)/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+const aniNames = c => [c.title && c.title.english, c.title && c.title.romaji].concat(c.synonyms || []).map(aniNorm).filter(Boolean);
+function aniPick(cands, t, y, media) {   // the AniList entry for a TMDB title, or null when it is not sure
+  const want = aniNorm(t), fmts = media === 'movie' ? ['MOVIE', 'SPECIAL', 'OVA', 'ONA'] : ['TV', 'TV_SHORT', 'ONA', 'OVA', 'SPECIAL']; let best = null, bs = 0;
+  if (!want) return null;
+  (cands || []).forEach((c, i) => {
+    if (!c || !fmts.includes(c.format)) return;
+    const names = aniNames(c), cy = c.startDate && c.startDate.year, dy = y && cy ? Math.abs(cy - y) : 9;
+    const exact = names.includes(want), near = !exact && names.some(n => n.startsWith(want + ' ') || want.startsWith(n + ' '));
+    let sc = exact && dy <= 1 ? 100 : exact && (!y || !cy) ? 60 : exact && c.format === fmts[0] && i === 0 ? 50 : near && dy === 0 ? 40 : 0;
+    if (!sc) return; sc += (c.format === fmts[0] ? 5 : 0) - i - dy * 3;
+    if (sc > bs) { bs = sc; best = c; }
+  });
+  return best;
+}
+const aniQ = [], aniWaiters = {}; let aniT;
+function aniLookup(key) {   // resolves to { v: score out of 10, id, cs: seasons } | null (looked, not sure) | undefined (could not ask)
+  return new Promise(res => { (aniWaiters[key] || (aniWaiters[key] = [])).push(res); if (!aniQ.includes(key)) aniQ.push(key); clearTimeout(aniT); aniT = setTimeout(aniFlush, 250); });
+}
+async function aniFlush() {   // several titles per request, so a wall of posters costs a few requests instead of dozens
+  while (aniQ.length) {
+    const keys = aniQ.splice(0, 4), info = keys.map(k => lite[k] || metaOf(k) || {}); let d = null;
+    try { d = await ani('query(' + keys.map((_, i) => '$s' + i + ':String').join(',') + '){' + keys.map((_, i) => `a${i}:Page(perPage:8){media(search:$s${i},type:ANIME,isAdult:false){${ANI_F}}}`).join('') + '}',
+      Object.fromEntries(info.map((o, i) => ['s' + i, o.t || '?']))); } catch (err) { /* these fall back to TMDB for now */ }
+    keys.forEach((k, i) => {
+      let out;
+      if (d) { const cands = (d['a' + i] && d['a' + i].media) || [], o = info[i], c = aniPick(cands, o.t, o.y, split(k)[0]); out = null;
+        if (c) { const base = aniNames(c);
+          const cs = cands.filter(x => ['TV', 'ONA', 'TV_SHORT'].includes(x.format) && x.averageScore && x.startDate && x.startDate.year && aniNames(x).some(n => base.some(b => n === b || n.startsWith(b + ' ') || b.startsWith(n + ' '))))
+            .map(x => [x.id, x.startDate.year, x.startDate.month || 0, x.averageScore]);
+          out = { v: Math.round(c.averageScore || 0) / 10, id: c.id, cs }; } }
+      (aniWaiters[k] || []).forEach(f => f(out)); delete aniWaiters[k];
+    });
+  }
+}
+function aniSeason(key, sn) {   // AniList's score for one TMDB season, matched by when the season started
+  const sc = scores[key], cs = sc && sc[1] === 3 && sc[4]; if (!cs || !sn || !sn.d) return 0;
+  const at = Number(sn.d.slice(0, 4)) * 12 + Number(sn.d.slice(5, 7)); let best = 0, bd = 3;
+  cs.forEach(c => { if (!c[2]) return; const d = Math.abs(c[1] * 12 + c[2] - at); if (d < bd) { bd = d; best = c[3]; } });
+  return best ? best / 10 : 0;
+}
+const aniSaveMap = () => { clearTimeout(aniMapT); aniMapT = setTimeout(() => { try { localStorage.setItem(ANIMAP, JSON.stringify(aniMap)); } catch (err) { /* storage full or blocked */ } }, 1500); };
+const aniStrip = t => t.replace(/\s*[:\-–]?\s*(the\s+)?(final\s+season|season\s*\d+|\d+(st|nd|rd|th)\s+season|part\s*\d+|cour\s*\d+|\d+(st|nd|rd|th)\s+cour)\b.*$/i, '').trim();
+async function aniFind(c) {   // the TMDB title for an AniList entry: a later season maps to its show. null when nothing fits
+  const hit = aniMap[c.id];
+  if (hit && Date.now() - hit[1] < (hit[0] ? 60 : 3) * DAY) { if (hit[0]) { const k = keyOf(hit[0].media, hit[0].id); if (!lite[k]) lite[k] = hit[0]; } return hit[0] || null; }
+  const media = c.format === 'MOVIE' ? 'movie' : 'tv', names = [c.title && c.title.english, c.title && c.title.romaji].filter(Boolean), tries = names.slice();
+  if (media === 'tv') names.forEach(n => { const a = aniStrip(n), b = n.split(/:\s| - /)[0].trim(); [a, b].forEach(x => { if (x && x.length > 2 && !tries.includes(x)) tries.push(x); }); });
+  let found = null;
+  for (const q of tries) {
+    let d; try { d = await tm('/search/' + media, { query: q, include_adult: 'false' }); } catch (err) { return undefined; }
+    const rs = (d.results || []).filter(r => (r.genre_ids || []).includes(16) && r.original_language === 'ja' && r.poster_path), want = aniNorm(q);
+    const r = rs.find(x => [x.name, x.title, x.original_name, x.original_title].some(n => aniNorm(n) === want)) || (want.length > 3 ? rs[0] : null);
+    if (r) { found = toLite(r, media); break; }
+  }
+  aniMap[c.id] = [found || 0, Date.now()]; aniSaveMap();
+  return found;
+}
+async function aniToTmdb(list, max) {   // keeps AniList's order; two seasons of one show become one card
+  const out = new Array(list.length).fill(null); let i = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => { while (i < list.length) { const n = i++; out[n] = await aniFind(list[n]).catch(() => null); } }));
+  const seen = new Set(), res = [];
+  out.forEach((o, n) => { if (!o) return; const k = keyOf(o.media, o.id); if (seen.has(k)) return; seen.add(k); res.push(Object.assign({}, o, list[n].why ? { why: list[n].why } : {})); });
+  return res.slice(0, max);
+}
+async function aniTrending() {   // what anime fans are watching this season
+  try { const c = JSON.parse(localStorage.getItem(ANITREND) || 'null'); if (c && Date.now() - c.at < 12 * 36e5 && c.items && c.items.length) { c.items.forEach(o => { const k = keyOf(o.media, o.id); if (!lite[k]) lite[k] = o; }); return c.items; } } catch (err) { /* rebuild */ }
+  const now = new Date(), season = ['WINTER', 'SPRING', 'SUMMER', 'FALL'][Math.floor(now.getMonth() / 3)];
+  const d = await ani(`query($s:MediaSeason,$y:Int){Page(perPage:30){media(type:ANIME,season:$s,seasonYear:$y,sort:TRENDING_DESC,isAdult:false,format_in:[TV,ONA]){${ANI_F}}}}`, { s: season, y: now.getFullYear() });
+  const items = (await aniToTmdb((d.Page && d.Page.media) || [], 30)).filter(o => o.k === 'anime');
+  if (items.length) try { localStorage.setItem(ANITREND, JSON.stringify({ at: Date.now(), items })); } catch (err) { /* storage full or blocked */ }
+  return items;
+}
+async function aniPicks(seeds) {   // anime that fans of the anime you finished recommend
+  const ids = (await Promise.all(seeds.map(async sd => { const sc = scores[sd.key]; if (sc && sc[1] === 3 && sc[3]) return { id: sc[3], t: sd.m.t };
+    if (!lite[sd.key]) { const [media, id] = split(sd.key); lite[sd.key] = { media, id, t: sd.m.t, p: sd.m.p || '', k: sd.m.k, y: sd.m.y, date: sd.m.date || '' }; }
+    const a = await aniLookup(sd.key); return a && a.id ? { id: a.id, t: sd.m.t } : null; }))).filter(Boolean);
+  if (ids.length < 2) return [];
+  const own = new Set(ids.map(x => x.id)), cand = {};
+  for (let n = 0; n < ids.length; n += 3) {
+    const part = ids.slice(n, n + 3);
+    const d = await ani('{' + part.map((x, i) => `m${i}:Media(id:${Number(x.id)}){recommendations(sort:RATING_DESC,perPage:7){nodes{rating mediaRecommendation{${ANI_F} type isAdult}}}}`).join('') + '}');
+    part.forEach((x, i) => (((d['m' + i] || {}).recommendations || {}).nodes || []).forEach((nd, rank) => {
+      const c = nd.mediaRecommendation; if (!c || c.type !== 'ANIME' || c.isAdult || own.has(c.id) || !['TV', 'MOVIE', 'ONA'].includes(c.format)) return;
+      const cd = cand[c.id] || (cand[c.id] = { c, base: 0, best: 0, why: '' }), w = (1 - rank / 10) * (nd.rating > 0 ? 1 : 0.4);
+      cd.base += w; if (w > cd.best) { cd.best = w; cd.why = x.t; }
+    }));
+  }
+  const top = Object.values(cand).map(cd => Object.assign({ why: cd.why, rank: cd.base * (0.5 + Math.max(0, Math.min(1, ((cd.c.averageScore || 60) - 55) / 35))) }, cd.c)).sort((a, b) => b.rank - a.rank).slice(0, 36);
+  return (await aniToTmdb(top, 30)).filter(o => o.k === 'anime' && o.date && o.date <= today() && !mine[keyOf(o.media, o.id)]);
 }
 
 /* ---------- derived ---------- */
@@ -252,6 +377,18 @@ function fySeeds() {   // up to 20 finished titles of each kind, most recent fir
   ['film', 'show', 'anime'].forEach(k => out.push(...done.filter(x => x.m.k === k).sort((a, b) => (b.e.u || 0) - (a.e.u || 0)).slice(0, 20)));
   return out;
 }
+function fyAni(picks, seeds, sig, me) {   // runs after the TMDB picks are already on screen
+  const as = seeds.filter(x => x.m.k === 'anime');
+  if (as.length < 2 || !aniOk()) return;
+  aniPicks(as).then(ap => {
+    if (!user || user.id !== me || fy.sig !== sig || ap.length < 4) return;
+    const got = new Set(ap.map(o => keyOf(o.media, o.id)));
+    picks.anime = ap.concat((picks.anime || []).filter(o => !got.has(keyOf(o.media, o.id)))).slice(0, 30);
+    fyAdopt(picks);
+    try { localStorage.setItem(FY, JSON.stringify({ uid: me, sig, at: fy.at, picks, ani: 1 })); } catch (err) { /* storage full or blocked */ }
+    repaintFy();
+  }).catch(() => {});
+}
 function fyAdopt(picks) {
   ['film', 'show', 'anime'].forEach(k => (picks[k] || []).forEach(o => { const key = keyOf(o.media, o.id); if (!lite[key]) lite[key] = o; }));
   fy.picks = { film: picks.film || [], show: picks.show || [], anime: picks.anime || [] };
@@ -268,7 +405,7 @@ async function loadForYou(force) {
   const fresh = (s2, at) => s2 === sig ? Date.now() - at < 3 * DAY : Date.now() - at < 6 * 36e5;   // same history: keep 3 days; changed: at most every 6 hours
   if (!force) {
     if (fy.status === 'ready' && fresh(fy.sig, fy.at)) return;
-    try { const c = JSON.parse(localStorage.getItem(FY) || 'null'); if (c && c.uid === me && c.picks && fresh(c.sig, c.at)) { fyAdopt(c.picks); fy.sig = c.sig; fy.at = c.at; fy.status = 'ready'; repaintFy(); return; } } catch (err) { /* rebuild */ }
+    try { const c = JSON.parse(localStorage.getItem(FY) || 'null'); if (c && c.uid === me && c.picks && fresh(c.sig, c.at)) { fyAdopt(c.picks); fy.sig = c.sig; fy.at = c.at; fy.status = 'ready'; repaintFy(); if (!c.ani && c.sig === sig) fyAni(c.picks, seeds, sig, me); return; } } catch (err) { /* rebuild */ }
   }
   const had = fy.status === 'ready';
   if (!had) { fy.status = 'loading'; repaintFy(); }
@@ -301,6 +438,7 @@ async function loadForYou(force) {
     ['film', 'show', 'anime'].forEach(k => { picks[k].sort((a, b) => b.rank - a.rank); picks[k] = picks[k].slice(0, 30).map(o => { delete o.rank; return o; }); });
     fyAdopt(picks); fy.sig = sig; fy.at = Date.now(); fy.status = 'ready';
     try { localStorage.setItem(FY, JSON.stringify({ uid: me, sig, at: fy.at, picks })); } catch (err) { /* storage full or blocked */ }
+    fyAni(picks, seeds, sig, me);
   } catch (err) { if (!had) fy.status = 'error'; }
   repaintFy();
 }
@@ -404,11 +542,14 @@ async function loadDiscover(reset) {
     let d, media;
     const page = disc.page + 1, q = disc.q.trim();
     if (q) d = await tm('/search/multi', { query: q, page, include_adult: 'false' });
-    else { const [path, params, md] = listReq(page); media = md; d = await tm(path, params); }
+    else {
+      if (disc.k === 'anime' && disc.sort === 'trending' && page === 1 && aniOk()) { try { const items = await aniTrending(); if (items.length >= 8) d = { lite: items, total_pages: 1 }; } catch (err) { /* TMDB's list instead */ } }
+      if (!d) { const [path, params, md] = listReq(page); media = md; d = await tm(path, params); }
+    }
     if (token !== disc.token) return;
     disc.page = page; disc.pages = Math.min(d.total_pages || 1, 500);
     const have = new Set(disc.items.map(o => keyOf(o.media, o.id)));
-    (d.results || []).map(r => toLite(r, media)).filter(Boolean).forEach(o => { if (!have.has(keyOf(o.media, o.id))) disc.items.push(o); });
+    (d.lite || (d.results || []).map(r => toLite(r, media)).filter(Boolean)).forEach(o => { if (!have.has(keyOf(o.media, o.id))) disc.items.push(o); });
   } catch (e) { if (token === disc.token) toast(e.message || 'Couldn\u2019t load titles.'); }
   finally { if (token === disc.token) { disc.busy = false; vDiscover(); } }
 }
@@ -527,7 +668,8 @@ function vSheet(soft) {
       return `<button class="epi${on ? ' on' : ''}" data-act="epi" data-key="${key}" data-s="${n}" data-i="${ep.i}" aria-pressed="${on}"${un && !on ? ' disabled' : ''}><span class="ck">${on ? '✓' : ''}</span><span class="en">E${ep.num}</span><span class="et">${esc(ep.name || 'Episode ' + ep.num)}</span><span class="ed">${un ? (ep.date ? 'Airs ' + esc(fmtDate(ep.date)) : 'Not aired') : esc(fmtDate(ep.date))}</span></button>`; }).join('') + '</div>'
       : '<p class="meta">Loading episodes…</p>';
     const future = !!(sn.d && sn.d > today());
-    return `<div class="srow"><div class="sl"><b>${name}</b><span>${future ? 'Starts ' + esc(fmtDate(sn.d)) : w + ' / ' + c + (w >= c ? ' · done' : '')}</span></div>
+    const as = m.k === 'anime' && m.s.length > 1 ? aniSeason(key, sn) : 0;
+    return `<div class="srow"><div class="sl"><b>${name}${as ? ` <small class="as" title="AniList score for this season"><i>★</i> ${as.toFixed(1)}</small>` : ''}</b><span>${future ? 'Starts ' + esc(fmtDate(sn.d)) : w + ' / ' + c + (w >= c ? ' · done' : '')}</span></div>
       <div class="sc"><button class="btn" data-act="tog" data-key="${key}" data-s="${n}" aria-expanded="${open}">Episodes ${open ? '▴' : '▾'}</button>
       <button class="btn" data-act="ep1" data-key="${key}" data-s="${n}"${w >= c || future ? ' disabled' : ''}>+1</button>
       <button class="btn${w >= c ? ' on' : ''}" data-act="sdone" data-key="${key}" data-s="${n}"${future ? ' disabled' : ''}>${w >= c ? '✓ Done' : 'All'}</button>
