@@ -6,7 +6,8 @@ const TM = 'https://api.themoviedb.org/3', IMG = 'https://image.tmdb.org/t/p/';
 const KIND = { film: 'Film', show: 'Show', anime: 'Anime' };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const today = () => new Date().toISOString().slice(0, 10);
+let todayStr = '', todayAt = 0;
+const today = () => { const n = Date.now(); if (n - todayAt > 20000) { todayStr = new Date(n).toISOString().slice(0, 10); todayAt = n; } return todayStr; };   // asked for thousands of times per redraw, so worked out once every few seconds
 const fmtDate = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 
 const hasTmdb = !!(C.TMDB_API_KEY || '').trim();
@@ -90,7 +91,7 @@ function trailerOf(d) {
   return t ? t.key : '';
 }
 async function fetchMeta(media, id) {
-  const d = await tm('/' + media + '/' + id, { append_to_response: (media === 'tv' ? 'external_ids,' : '') + 'watch/providers,videos' });
+  const d = await tm('/' + media + '/' + id, media === 'tv' ? { append_to_response: 'external_ids' } : {});
   const k = kindOf(media, (d.genres || []).map(g => g.id), d.original_language);
   const date = d.release_date || d.first_air_date || '';
   const m = { t: d.title || d.name || 'Untitled', p: d.poster_path || '', k, y: Number(date.slice(0, 4)) || 0, date,
@@ -108,8 +109,17 @@ async function fetchMeta(media, id) {
   (m.s || []).forEach(s => { const o = old.find(x => x.n === s.n); if (o && o.rt) s.rt = o.rt; });
   metaCache[key] = m;
   const bc = d.belongs_to_collection;
-  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: provOf(d), yt: trailerOf(d) };
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: (extra[key] || {}).wp, yt: (extra[key] || {}).yt, wpErr: (extra[key] || {}).wpErr };
   return m;
+}
+const extrasP = {};   // key -> promise; streaming services and trailer, asked for only when a title is opened
+function loadExtras(key) {
+  if (extrasP[key]) return extrasP[key];
+  const [media, id] = split(key), base = '/' + media + '/' + id;
+  return (extrasP[key] = Promise.all([tm(base + '/watch/providers').catch(() => null), tm(base + '/videos').catch(() => null)]).then(([w, v]) => {
+    const x = extra[key] || (extra[key] = {}); x.wp = w ? provOf({ 'watch/providers': w }) : null; x.yt = v ? trailerOf({ videos: v }) : ''; x.wpErr = !w;
+    if (!w || !v) delete extrasP[key];   // try again the next time the title is opened
+  }));
 }
 const collections = {}; // collection id -> films in release order
 async function loadCollection(id) {
@@ -678,10 +688,11 @@ async function openTitle(key) {
   const [media, id] = split(key);
   if (!hasTmdb) return;
   try {
+    loadExtras(key).then(() => { if (cur === key) vSheet(true); }, () => {});
     const m = await fetchMeta(media, id);
-    const e = mine[key];
-    if (e && user) { const old = JSON.stringify(Object.assign({}, e.m, { at: 0 })); if (old !== JSON.stringify(Object.assign({}, m, { at: 0 }))) { e.m = m; save(key); } else e.m = m; }
-    if (cur === key) vSheet(true); paintView();
+    const e = mine[key]; let changed = false;
+    if (e && user) { const old = JSON.stringify(Object.assign({}, e.m, { at: 0 })); if (old !== JSON.stringify(Object.assign({}, m, { at: 0 }))) { e.m = m; save(key); changed = true; } else e.m = m; }
+    if (cur === key) vSheet(true); if (changed) paintView();
     const col = extra[key] && extra[key].col;
     if (col) { try { await loadCollection(col.id); if (cur === key) vSheet(true); } catch (err) { /* the film still works without its collection */ } }
     if (!col) loadRelated(key).then(() => { if (cur === key) vSheet(true); }, () => {});
@@ -716,12 +727,12 @@ function vSheet(soft) {
   if (wdOpen && (ser ? s === 'done' : !!e.w)) h += `<div class="wdbox srow"><label class="fine" for="wd-in" style="margin:0">${ser ? 'The day you finished it' : 'The day you watched it'}</label><div class="lnew"><input type="date" id="wd-in" max="${today()}" value="${esc(e.wd || today())}"><button class="btn pri" data-act="wdsave" data-key="${key}">Save</button>${e.wd ? `<button class="btn" data-act="wdclear" data-key="${key}">No date</button>` : ''}</div></div>`;
   h += friendLines(key);
   if (x.overview) h += `<p class="over">${esc(x.overview)}</p>`;
-  if (x.wp !== undefined) {
+  if (hasTmdb) {
     const pv = p => `<span class="pv">${p.l ? `<img src="${IMG}w92${esc(p.l)}" alt="" loading="lazy">` : ''}${esc(p.n)}</span>`, wp = x.wp;
-    h += '<div class="wp"><b>Where to watch in ' + esc(regionName) + '</b>' + (wp && (wp.stream.length || wp.rent.length)
+    h += '<div class="wp"><b>Where to watch in ' + esc(regionName) + '</b>' + (wp === undefined ? '<span class="fine sk" style="margin:0;display:block">Checking…</span>' : wp && (wp.stream.length || wp.rent.length)
       ? (wp.stream.length ? `<div class="pvs">${wp.stream.map(pv).join('')}</div>` : '') + (wp.rent.length ? `<div class="pvs"><span class="fine" style="margin:0">Rent or buy:</span>${wp.rent.map(pv).join('')}</div>` : '')
         + `<span class="fine" style="margin:0;display:block">Streaming data by JustWatch.${wp.link ? ` <a href="${esc(wp.link)}" target="_blank" rel="noopener">All options</a>` : ''}</span>`
-      : `<span class="fine" style="margin:0;display:block">No streaming service is listed for ${esc(regionName)} yet.</span>`) + '</div>';
+      : `<span class="fine" style="margin:0;display:block">${x.wpErr ? 'Couldn\u2019t check right now.' : 'No streaming service is listed for ' + esc(regionName) + ' yet.'}</span>`) + '</div>';
   }
   h += `<div class="acts"><button class="btn${e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!e.f}">⚑ ${e.f ? 'Flagged' : 'Flag to watch'}</button>`;
   if (rel) {
@@ -732,6 +743,7 @@ function vSheet(soft) {
   const inl = Object.keys(e.l || {});
   if (user) h += `<button class="btn${listOpen || inl.length ? ' on' : ''}" data-act="ltog" aria-expanded="${listOpen}">☰ Lists${inl.length ? ' <small>' + inl.length + '</small>' : ''}</button>`;
   if (x.yt) h += `<a class="btn" href="https://www.youtube.com/watch?v=${esc(x.yt)}" target="_blank" rel="noopener">▶ Trailer</a>`;
+  else if (x.yt === undefined && hasTmdb) h += '<button class="btn" disabled>▶ Trailer</button>';
   h += '</div>';
   if (listOpen && user) { const names = listNames();
     h += `<div class="lbox srow"><div class="fine" style="margin:0 0 6px">${names.length ? 'Tap a list to add or remove this title' : 'You have no lists yet. Name your first one, for example a watch order.'}</div>`
@@ -831,7 +843,7 @@ async function loadMine(soft) {
   const first = !loaded;
   mine = r.all; lastLoad = Date.now(); loaded = true; cached = false; loadFailed = false;
   writeCache(); paint(true); settle();
-  if (first) { refreshAiring(); setTimeout(() => loadForYou(), 1500); }
+  if (first) { setTimeout(refreshAiring, 4000); setTimeout(() => loadForYou(), 1500); }
 }
 async function refreshAiring() {
   if (!hasTmdb) return;
@@ -840,6 +852,7 @@ async function refreshAiring() {
   for (const { key, e } of stale) {
     const [media, id] = split(key);
     try { const m = await fetchMeta(media, id); if (mine[key] === e) { e.m = m; save(key); } } catch (err) { break; }
+    await new Promise(r => setTimeout(r, 150));
   }
   if (stale.length) paintView();
 }
@@ -1376,6 +1389,10 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card, .mt')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
 });
+document.addEventListener('pointerdown', ev => {
+  const c = hasTmdb && ev.target.closest && ev.target.closest('[data-act="open"][data-key]'); if (!c || ev.target.closest('button')) return;
+  const [media, id] = split(c.dataset.key); if ((media === 'movie' || media === 'tv') && id) fetchMeta(media, id).catch(() => {});
+}, { passive: true });
 document.addEventListener('change', ev => {
   const el = ev.target, ds = el.dataset;
   if ('sr' in ds) { const v = Number(el.value) || 0, n = Number(ds.s); mutate(ds.key, e => { e.s = e.s || {}; e.s[n] = e.s[n] || {}; e.s[n].r = v; }); }
