@@ -4,5 +4,5 @@
 window.WATCHLOG_CONFIG = {
   SUPABASE_URL: "https://wtjrjufcozxijzpavpkw.supabase.co",
   SUPABASE_KEY: "sb_publishable_lCBhPhqKwIqoAlxB0QyocA_cji1QU2p",
-  TMDB_API_KEY: ""
+  TMDB_API_KEY: "d3f04e7574bc0c1171090fd93c87794c"
 };
