@@ -65,6 +65,8 @@ a.btn.pri{color:var(--bg)}a.btn.on{color:var(--accent)}
 .crow .info,.urow .info{min-width:0;cursor:pointer}
 .crow .info b,.urow b{display:block;overflow-wrap:anywhere;line-height:1.25}
 .crow .info span,.urow .nt{font-size:13px;color:var(--muted)}
+.crow .info b .pill{font-size:10.5px;vertical-align:middle;margin-left:4px;white-space:nowrap}
+.crow .info b .pill.done{color:var(--good)}
 .crow .bar{margin-top:6px;height:6px}
 .crow .btn{min-height:44px;white-space:nowrap}
 .av{width:40px;height:40px;border-radius:50%;background:var(--line);display:grid;place-items:center;font:800 20px/1 var(--display);justify-self:center}

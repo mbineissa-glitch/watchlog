@@ -76,7 +76,7 @@ async function fetchMeta(media, id) {
     g: (d.genres || []).map(g => g.name).slice(0, 3), at: Date.now() };
   if (media === 'movie') m.min = d.runtime || 0;
   else {
-    m.s = (d.seasons || []).filter(s => s.season_number > 0 && s.episode_count > 0).map(s => ({ n: s.season_number, c: s.episode_count }));
+    m.s = (d.seasons || []).filter(s => s.season_number > 0 && s.episode_count > 0).map(s => ({ n: s.season_number, c: s.episode_count, d: s.air_date || '' }));
     m.em = (d.episode_run_time && d.episode_run_time[0]) || (d.last_episode_to_air && d.last_episode_to_air.runtime) || (k === 'anime' ? 24 : 45);
     m.on = !!d.in_production || d.status === 'Returning Series';
     const n = d.next_episode_to_air;
@@ -171,13 +171,15 @@ if (scoreIO) {   // look up ratings only for posters that come into view
 
 /* ---------- derived ---------- */
 const isSeries = m => Array.isArray(m.s);
-const totalEps = m => m.s.reduce((a, s) => a + s.c, 0);
+const outSeasons = m => m.s.filter(s => !s.d || s.d <= today());        // seasons that have started airing
+const comingSeason = m => isSeries(m) ? (m.s.find(s => s.d && s.d > today()) || null) : null;   // a season announced with a future date
+const totalEps = m => outSeasons(m).reduce((a, s) => a + s.c, 0);
 const watchedSet = (e, n) => (e && e.s && e.s[n] && Array.isArray(e.s[n].w)) ? e.s[n].w : [];
 const seasonEps = (e, n) => watchedSet(e, n).length;
-function seen(e, m) { if (!isSeries(m)) return e && e.w ? 1 : 0; let n = 0; m.s.forEach(s => { n += Math.min(s.c, seasonEps(e, s.n)); }); return n; }
+function seen(e, m) { if (!isSeries(m)) return e && e.w ? 1 : 0; let n = 0; outSeasons(m).forEach(s => { n += Math.min(s.c, seasonEps(e, s.n)); }); return n; }
 function prog(e, m) { if (!isSeries(m)) return seen(e, m); const t = totalEps(m); return t ? seen(e, m) / t : 0; }
 function stateOf(e, m) { const p = prog(e, m); return p >= 1 ? 'done' : p > 0 ? 'watching' : 'none'; }
-const minutes = (e, m) => isSeries(m) ? m.s.reduce((a, s) => a + Math.min(s.c, seasonEps(e, s.n)) * (s.rt || m.em || 0), 0) : (e && e.w ? (m.min || 0) : 0);
+const minutes = (e, m) => isSeries(m) ? outSeasons(m).reduce((a, s) => a + Math.min(s.c, seasonEps(e, s.n)) * (s.rt || m.em || 0), 0) : (e && e.w ? (m.min || 0) : 0);
 function rating(e, m) {
   if (!e) return 0; if (!isSeries(m)) return Number(e.r) || 0;
   const rs = Object.values(e.s || {}).map(x => Number(x.r) || 0).filter(Boolean);
@@ -186,7 +188,14 @@ function rating(e, m) {
 const fmtR = r => r ? (Math.round(r * 10) / 10).toString() : '';
 function fmtTime(m) { m = Math.round(m); const h = Math.floor(m / 60); if (h >= 48) return Math.floor(h / 24) + 'd ' + (h % 24) + 'h'; return h + 'h ' + (m % 60) + 'm'; }
 function hue(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
-function nextPos(e, m) { for (const s of m.s) { const w = watchedSet(e, s.n); if (w.length < s.c) { for (let i = 1; i <= s.c; i++) if (!w.includes(i)) return { n: s.n, i }; } } return null; }
+function newSeason(e, m) {   // a recent season you have not started, after finishing everything before it
+  if (!isSeries(m)) return null;
+  const os = outSeasons(m), p = nextPos(e, m); if (os.length < 2 || !p) return null;
+  const sn = os.find(x => x.n === p.n);
+  if (os.indexOf(sn) < 1 || watchedSet(e, p.n).length || !sn.d) return null;
+  return sn.d >= new Date(Date.now() - 120 * DAY).toISOString().slice(0, 10) ? sn : null;
+}
+function nextPos(e, m) { for (const s of outSeasons(m)) { const w = watchedSet(e, s.n); if (w.length < s.c) { for (let i = 1; i <= s.c; i++) if (!w.includes(i)) return { n: s.n, i }; } } return null; }
 const released = m => !m.date || m.date <= today();
 function entries() { return Object.entries(mine).map(([key, e]) => ({ key, e, m: e.m })).filter(x => x.m && x.m.t); }
 const split = key => { const i = key.indexOf('-'); return [key.slice(0, i), Number(key.slice(i + 1))]; };
@@ -204,7 +213,9 @@ function cardBtns(key, o, mode) {   // the "+ Add" and "Watched" buttons under a
   if (!mode) return '';
   const e = mine[key], m = metaOf(key), p = e && m ? prog(e, m) : 0;
   const lab = (long, short) => `<span class="tl">${long}</span><span class="ts">${short}</span>`;
-  const watchBtn = `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}"${o.date && o.date > today() ? ' disabled' : ''} aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? lab('✓ Watched', '✓ Seen') : lab('Watched', 'Seen')}</button>`;
+  const soon = o.date && o.date > today();
+  const watchBtn = soon ? `<button class="btn" disabled aria-label="${esc(o.t)} is not out yet">${lab('Not out yet', mode === 'w' ? 'Not out yet' : 'Soon')}</button>`
+    : `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}" aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? lab('✓ Watched', '✓ Seen') : mode === 'w' ? lab('Mark watched', 'Mark as seen') : lab('Watched?', 'Seen?')}</button>`;
   return mode === 'w' ? `<div class="cbtn one">${watchBtn}</div>`
     : `<div class="cbtn"><button class="btn${e ? ' on' : ''}" data-act="add" data-key="${key}" aria-label="${e ? 'Open' : 'Add'} ${esc(o.t)}">${e ? lab('✓ In list', 'Added') : '+ Add'}</button>${watchBtn}</div>`;
 }
@@ -331,7 +342,9 @@ function vHome() {
   const avg = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0;
   const kmax = Math.max(1, ...Object.values(byK));
   const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
-  const cont = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
+  const watching = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
+  const cont = watching.filter(x => newSeason(x.e, x.m)).concat(watching.filter(x => !newSeason(x.e, x.m)));   // a new season that is out goes first
+  const soon = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'done' && comingSeason(x.m)).sort((a, b) => comingSeason(a.m).d.localeCompare(comingSeason(b.m).d));
   const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none');
   const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
   const hrs = Math.floor(min / 60);
@@ -348,10 +361,12 @@ function vHome() {
     <div class="tile"><b>${cont.length}</b><span>In progress</span></div>
     <div class="tile"><b>${flagged.length}</b><span>Flagged</span></div>
   </div></div>
-  <div class="sec"><h2>Continue watching${cont.length > 5 ? go('watching', 'recent') : ''}</h2>${cont.length ? '<div class="clist">' + cont.slice(0, 5).map(({ key, e, m }) => {
-    const n = nextPos(e, m), air = m.next && m.next.d >= today() ? ' · new ' + fmtDate(m.next.d).replace(/ \d{4}$/, '') : '';
-    return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}</b><span>${n ? 'Next ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + n.i + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
+  <div class="sec"><h2>Continue watching${cont.length > 5 ? go('watching', 'recent') : ''}</h2>${cont.length || soon.length ? '<div class="clist">' + cont.slice(0, 5).map(({ key, e, m }) => {
+    const n = nextPos(e, m), ns = newSeason(e, m), air = m.next && m.next.d >= today() ? ' · new ' + fmtDate(m.next.d).replace(/ \d{4}$/, '') : '';
+    return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}${ns ? ' <span class="pill done">New season</span>' : ''}</b><span>${ns ? 'Season ' + ns.n + ' is out · ' : n ? 'Next ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + n.i + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${ns ? '' : esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
       + `<button class="btn" data-act="next" data-key="${key}" aria-label="Log one more episode of ${esc(m.t)}">+1 ep</button></div>`;
+  }).join('') + soon.slice(0, 3).map(({ key, m }) => { const cs = comingSeason(m);
+    return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)} <span class="pill muted">New season soon</span></b><span>Season ${cs.n} starts ${esc(fmtDate(cs.d))}. You are caught up.</span></div><span></span></div>`;
   }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}</div>
   ${fyHome.length ? `<div class="sec"><h2>For you<a class="more" href="#discover" data-act="gofy">See all</a></h2><div class="rail" id="rail-foryou">${fyHome.map(o => card(keyOf(o.media, o.id), o)).join('')}</div></div>` : ''}
   <div class="sec"><h2>Your top rated${top.length ? go('all', 'rate') : ''}</h2>${top.length ? '<div class="rail" id="rail-top">' + top.map((x, i) => rcard(x.key, x.m, i + 1, rating(x.e, x.m))).join('') + '</div>'
@@ -439,6 +454,7 @@ function vUpcoming() {
   const t = today(), yours = [];
   for (const { key, e, m } of entries()) {
     if (isSeries(m) && m.next && m.next.d >= t) yours.push({ d: m.next.d, h: uRow(key, m, fmtDate(m.next.d), 'Season ' + m.next.s + ', episode ' + m.next.e) });
+    else if (comingSeason(m)) yours.push({ d: comingSeason(m).d, h: uRow(key, m, fmtDate(comingSeason(m).d), 'Season ' + comingSeason(m).n + ' starts') });
     else if (m.date && m.date > t) yours.push({ d: m.date, h: uRow(key, m, fmtDate(m.date), isSeries(m) ? 'Premiere' : 'Release') });
     else if (e.f && !m.date) yours.push({ d: '9999', h: uRow(key, m, 'No date yet', 'Flagged, waiting for an announcement') });
   }
@@ -482,12 +498,14 @@ function vSheet(soft) {
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
-  const len = ser ? (m.s.length > 1 ? m.s.length + ' seasons, ' : '') + totalEps(m) + ' episodes' : (m.min ? fmtTime(m.min) : '');
+  const len = ser ? (outSeasons(m).length > 1 ? outSeasons(m).length + ' seasons, ' : '') + totalEps(m) + ' episodes' : (m.min ? fmtTime(m.min) : '');
+  const cs = ser ? comingSeason(m) : null;
   h += `<div class="meta">${esc([m.y || '', len].filter(Boolean).join(' · '))}<span class="rs" data-sr="${key}">${scoreLine(key)}</span></div>
     <div class="pills"><span class="pill ${m.k}">${KIND[m.k]}</span>${(m.g || []).map(g => `<span class="pill muted">${esc(g)}</span>`).join('')}
     ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? '<span class="pill muted">Watching</span>' : ''}
     ${m.on && rel ? '<span class="pill muted">Still airing</span>' : ''}</div>
     ${r ? `<div class="meta">Your rating: <b style="color:var(--accent)">★ ${fmtR(r)}</b>${ser && m.s.length > 1 ? ' (average of rated seasons)' : ''}</div>` : ''}
+    ${cs ? `<div class="meta">New season: Season ${cs.n} starts ${esc(fmtDate(cs.d))}</div>` : ''}
     ${ser && m.next && m.next.d >= today() ? `<div class="meta">Next episode: ${esc(fmtDate(m.next.d))} (S${m.next.s} E${m.next.e})</div>` : ''}
   </div></div>`;
   h += friendLines(key);
@@ -508,10 +526,11 @@ function vSheet(soft) {
     if (open) list = eps ? '<div class="eps">' + eps.map(ep => { const on = ws.includes(ep.i), un = !aired(ep);
       return `<button class="epi${on ? ' on' : ''}" data-act="epi" data-key="${key}" data-s="${n}" data-i="${ep.i}" aria-pressed="${on}"${un && !on ? ' disabled' : ''}><span class="ck">${on ? '✓' : ''}</span><span class="en">E${ep.num}</span><span class="et">${esc(ep.name || 'Episode ' + ep.num)}</span><span class="ed">${un ? (ep.date ? 'Airs ' + esc(fmtDate(ep.date)) : 'Not aired') : esc(fmtDate(ep.date))}</span></button>`; }).join('') + '</div>'
       : '<p class="meta">Loading episodes…</p>';
-    return `<div class="srow"><div class="sl"><b>${name}</b><span>${w} / ${c}${w >= c ? ' · done' : ''}</span></div>
+    const future = !!(sn.d && sn.d > today());
+    return `<div class="srow"><div class="sl"><b>${name}</b><span>${future ? 'Starts ' + esc(fmtDate(sn.d)) : w + ' / ' + c + (w >= c ? ' · done' : '')}</span></div>
       <div class="sc"><button class="btn" data-act="tog" data-key="${key}" data-s="${n}" aria-expanded="${open}">Episodes ${open ? '▴' : '▾'}</button>
-      <button class="btn" data-act="ep1" data-key="${key}" data-s="${n}"${w >= c ? ' disabled' : ''}>+1</button>
-      <button class="btn${w >= c ? ' on' : ''}" data-act="sdone" data-key="${key}" data-s="${n}">${w >= c ? '✓ Done' : 'All'}</button>
+      <button class="btn" data-act="ep1" data-key="${key}" data-s="${n}"${w >= c || future ? ' disabled' : ''}>+1</button>
+      <button class="btn${w >= c ? ' on' : ''}" data-act="sdone" data-key="${key}" data-s="${n}"${future ? ' disabled' : ''}>${w >= c ? '✓ Done' : 'All'}</button>
       <select id="sr-${key}-${n}" data-sr data-key="${key}" data-s="${n}" aria-label="Rate ${name}"><option value="">Rate</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(v => `<option${sr === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="bar ${m.k}"><i style="width:${Math.round(w / c * 100)}%"></i></div>${list}</div>`;
   }).join('');
@@ -595,7 +614,8 @@ async function loadMine(soft) {
 }
 async function refreshAiring() {
   if (!hasTmdb) return;
-  const stale = entries().filter(({ e, m }) => isSeries(m) && (m.on || e.f) && Date.now() - (m.at || 0) > 864e5).slice(0, 25);
+  const age = m => Date.now() - (m.at || 0);   // still-airing or flagged series daily (at once if season dates are missing), everything else weekly
+  const stale = entries().filter(({ e, m }) => isSeries(m) && (((m.on || e.f) && (age(m) > DAY || m.s.some(x => x.d === undefined))) || age(m) > 7 * DAY)).sort((a, b) => (a.m.at || 0) - (b.m.at || 0)).slice(0, 25);
   for (const { key, e } of stale) {
     const [media, id] = split(key);
     try { const m = await fetchMeta(media, id); if (mine[key] === e) { e.m = m; save(key); } } catch (err) { break; }
@@ -654,8 +674,8 @@ async function importGo() {
       if (!released(m)) continue;
       if (!isSeries(m)) e.w = 1;
       else {
-        const last = m.s.length ? m.s[m.s.length - 1].n : 0;
-        for (const s of m.s) {
+        const os = outSeasons(m), last = os.length ? os[os.length - 1].n : 0;
+        for (const s of os) {
           if (r.seasons && !r.seasons.has(s.n)) continue;
           let all = range(s.c);
           if (m.on && s.n === last) { try { const eps = await loadSeason(key, s.n); if (eps.length) all = eps.filter(aired).map(x => x.i).filter(i => i <= s.c); } catch (err) { /* keep the full season */ } }
@@ -938,7 +958,7 @@ document.addEventListener('click', ev => {
     if (!released(m)) return;
     if (!isSeries(m)) { e.w = e.w ? 0 : 1; return; }
     const done = stateOf(e, m) === 'done';
-    m.s.forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
+    outSeasons(m).forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
   });
   else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
@@ -957,7 +977,7 @@ document.addEventListener('click', ev => {
   else if (act === 'impgo') importGo();
   else if (act === 'goadd') { location.hash = 'discover'; setTimeout(() => $('#q').focus(), 50); }
   else if (act === 'next') mutate(key, (e, m) => { const p = nextPos(e, m); if (!p) return; const sn = seasonOf(e, p.n); sn.w = watchedSet(e, p.n).concat(p.i).sort((a, b) => a - b); });
-  else if (act === 'all') mutate(key, (e, m) => { m.s.forEach(s => { seasonOf(e, s.n).w = range(s.c); }); });
+  else if (act === 'all') mutate(key, (e, m) => { outSeasons(m).forEach(s => { seasonOf(e, s.n).w = range(s.c); }); });
   else if (act === 'clear') mutate(key, e => { for (const k in e.s || {}) delete e.s[k].w; });
 });
 document.addEventListener('keydown', ev => {
