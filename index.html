@@ -134,6 +134,7 @@ footer{color:var(--muted);font-size:12px;padding:0 0 40px}
 .fine{color:var(--muted);font-size:13px;margin-top:16px}
 .form{display:grid;gap:12px;max-width:420px}
 .form label{display:grid;gap:4px;font-weight:600}
+textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:10px}
 .setup ol{max-width:65ch;padding-left:20px}
 .setup li{margin:6px 0}
 .setup code{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
@@ -192,12 +193,23 @@ footer{color:var(--muted);font-size:12px;padding:0 0 40px}
         </select>
       </div>
     </div>
-    <div class="acts" style="margin:0 0 10px"><button class="btn pri" data-act="goadd">+ Add a title</button></div>
+    <div class="acts" style="margin:0 0 10px"><button class="btn pri" data-act="goadd">+ Add a title</button><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a></div>
     <p class="count" id="l-count"></p>
     <div class="grid" id="l-grid"></div>
   </section>
 
   <section id="v-upcoming" data-view="upcoming" hidden></section>
+
+  <section id="v-import" data-view="import" hidden>
+    <div class="sec"><h2>Import a list</h2>
+    <p class="meta" style="max-width:65ch">Paste one title per line as <code>film | Title | Year</code> or <code>show | Title | Year | seasons</code>. Seasons are optional, such as <code>1-7</code> or <code>1,2</code>; leave them out to mark every aired episode. Nothing is saved until you confirm.</p>
+    <div class="form" style="max-width:none">
+      <textarea id="imp-text" rows="10" aria-label="Titles to import" placeholder="film | Interstellar | 2014&#10;show | Loki | 2021 | 1-2"></textarea>
+      <div class="acts" style="margin:0"><button class="btn pri" data-act="impfind">Find these titles</button><button class="btn" id="imp-go" data-act="impgo" hidden>Mark as watched</button></div>
+      <p class="fine" id="imp-msg" style="margin:0"></p>
+    </div>
+    <div class="ulist" id="imp-list" style="margin-top:14px"></div></div>
+  </section>
 </main>
 <footer class="wrap">Film and TV data and images come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
 

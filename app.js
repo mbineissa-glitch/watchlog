@@ -420,6 +420,73 @@ async function refreshAiring() {
   if (stale.length) paintView();
 }
 
+/* ---------- import ---------- */
+let impRows = [];
+function parseSeasons(t) {
+  const out = new Set();
+  String(t || '').split(',').forEach(p => { const m = p.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) return; const a = Number(m[1]), b = Number(m[2] || m[1]); for (let i = a; i <= b && i < a + 200; i++) out.add(i); });
+  return out.size ? out : null;
+}
+async function importFind() {
+  const msg = $('#imp-msg'), list = $('#imp-list');
+  if (!hasTmdb) { msg.textContent = 'The TMDB key is missing.'; return; }
+  const lines = $('#imp-text').value.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 400);
+  if (!lines.length) { msg.textContent = 'Paste at least one line first.'; return; }
+  impRows = []; $('#imp-go').hidden = true; list.innerHTML = '';
+  let n = 0;
+  for (const line of lines) {
+    msg.textContent = 'Looking up ' + (++n) + ' of ' + lines.length + '…';
+    const p = line.split('|').map(x => x.trim()), kind = (p[0] || '').toLowerCase();
+    const media = /^(film|movie)$/.test(kind) ? 'movie' : /^(show|tv|anime|series)$/.test(kind) ? 'tv' : null;
+    const row = { line, title: p[1] || '', year: Number(p[2]) || 0, seasons: parseSeasons(p[3]), hit: null };
+    if (media && row.title) {
+      try {
+        const q = { query: row.title, include_adult: 'false' };
+        if (row.year) q[media === 'movie' ? 'primary_release_year' : 'first_air_date_year'] = row.year;
+        let d = await tm('/search/' + media, q);
+        if (!(d.results || []).length && row.year) d = await tm('/search/' + media, { query: row.title, include_adult: 'false' });
+        const r = (d.results || [])[0]; if (r) row.hit = toLite(r, media);
+      } catch (err) { msg.textContent = err.message || 'TMDB did not answer.'; return; }
+    }
+    impRows.push(row);
+  }
+  const found = impRows.filter(r => r.hit);
+  list.innerHTML = impRows.map(r => r.hit
+    ? `<div class="urow">${poster(keyOf(r.hit.media, r.hit.id), r.hit, 1)}<div class="info" data-act="open" data-key="${keyOf(r.hit.media, r.hit.id)}"><b>${esc(r.hit.t)}</b><span class="pill ${r.hit.k}">${KIND[r.hit.k]}</span> <span class="nt">${esc(r.hit.y || '')}${r.seasons ? ' · seasons ' + esc([...r.seasons].join(', ')) : ''}</span></div><span class="pill done">Found</span></div>`
+    : `<div class="urow"><span></span><div class="info"><b>${esc(r.title || r.line)}</b><span class="nt">Not found. Check the spelling, or add it by hand from Discover.</span></div><span class="pill muted">Missing</span></div>`).join('');
+  msg.textContent = 'Found ' + found.length + ' of ' + impRows.length + '. Check the matches below, then confirm.';
+  const go = $('#imp-go'); go.hidden = !found.length; go.textContent = 'Mark ' + found.length + ' as watched';
+}
+async function importGo() {
+  const msg = $('#imp-msg');
+  if (!user) { authMode = 'in'; vAuth(); return; }
+  if (!loaded) { msg.textContent = 'Still loading your list. Try again in a moment.'; return; }
+  const rows = impRows.filter(r => r.hit); let n = 0, failed = 0;
+  $('#imp-go').disabled = true;
+  for (const r of rows) {
+    msg.textContent = 'Marking ' + (++n) + ' of ' + rows.length + '…';
+    const key = keyOf(r.hit.media, r.hit.id);
+    try {
+      const m = await fetchMeta(r.hit.media, r.hit.id), e = JSON.parse(JSON.stringify(mine[key] || {}));
+      if (!released(m)) continue;
+      if (!isSeries(m)) e.w = 1;
+      else {
+        const last = m.s.length ? m.s[m.s.length - 1].n : 0;
+        for (const s of m.s) {
+          if (r.seasons && !r.seasons.has(s.n)) continue;
+          let all = range(s.c);
+          if (m.on && s.n === last) { try { const eps = await loadSeason(key, s.n); if (eps.length) all = eps.filter(aired).map(x => x.i).filter(i => i <= s.c); } catch (err) { /* keep the full season */ } }
+          const sn = seasonOf(e, s.n); sn.w = [...new Set((sn.w || []).concat(all))].sort((a, b) => a - b);
+          if (!sn.w.length) delete sn.w;
+        }
+      }
+      delete e.f; e.u = Date.now(); e.m = metaCache[key] || m; mine[key] = e; save(key);
+    } catch (err) { failed++; }
+  }
+  $('#imp-go').disabled = false; $('#imp-go').hidden = true;
+  msg.textContent = 'Done. Marked ' + (rows.length - failed) + ' titles as watched' + (failed ? ', ' + failed + ' failed (try again).' : '.') + ' Open Home to see your stats.';
+}
+
 /* ---------- saving ---------- */
 const inflight = {}, dirty = {};
 function save(key) {
@@ -476,12 +543,12 @@ function paintView() {
 function paint(soft) {
   vWho();
   document.querySelectorAll('[data-view]').forEach(v => v.hidden = v.dataset.view !== view);
-  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === view));
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (view === 'import' ? 'list' : view)));
   paintView();
   if (cur && !authMode) vSheet(soft);
 }
 function route() {
-  const h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming'].includes(h) ? h : 'home';
+  const h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming', 'import'].includes(h) ? h : 'home';
   if (view === 'discover' && !disc.items.length) loadDiscover(true);
   if (view === 'upcoming') loadUpcoming();
   paint();
@@ -521,6 +588,8 @@ document.addEventListener('click', ev => {
     const done = stateOf(e, m) === 'done';
     m.s.forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
   });
+  else if (act === 'impfind') importFind();
+  else if (act === 'impgo') importGo();
   else if (act === 'goadd') { location.hash = 'discover'; setTimeout(() => $('#q').focus(), 50); }
   else if (act === 'next') mutate(key, (e, m) => { const p = nextPos(e, m); if (!p) return; const sn = seasonOf(e, p.n); sn.w = watchedSet(e, p.n).concat(p.i).sort((a, b) => a - b); });
   else if (act === 'all') mutate(key, (e, m) => { m.s.forEach(s => { seasonOf(e, s.n).w = range(s.c); }); });
