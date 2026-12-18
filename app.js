@@ -730,6 +730,7 @@ function vSheet(soft) {
   if (authMode) return vAuth();
   if (!cur) { $('#scrim').hidden = true; return; }
   if (soft && (starDrag || (document.activeElement && document.activeElement.closest('#sheet select, #sheet .recbox, #sheet .lbox, #sheet .wdbox')))) return;
+  $('#sheet').classList.add('full');
   const key = cur, m = metaOf(key) || provMeta(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
@@ -753,11 +754,10 @@ function vSheet(soft) {
   const ov = x.overview || (brief[key] || {}).ov || '';
   if (ov) h += `<p class="over">${esc(ov)}</p>`;
   if (hasTmdb) {
-    const pv = p => `<span class="pv">${p.l ? `<img src="${IMG}w92${esc(p.l)}" alt="" loading="lazy">` : ''}${esc(p.n)}</span>`, wp = x.wp;
-    h += '<div class="wp"><b>Where to watch in ' + esc(regionName) + '</b>' + (wp === undefined ? '<span class="fine" style="margin:0;display:block">&nbsp;</span>' : wp && (wp.stream.length || wp.rent.length)
-      ? (wp.stream.length ? `<div class="pvs">${wp.stream.map(pv).join('')}</div>` : '') + (wp.rent.length ? `<div class="pvs"><span class="fine" style="margin:0">Rent or buy:</span>${wp.rent.map(pv).join('')}</div>` : '')
-        + `<span class="fine" style="margin:0;display:block">Streaming data by JustWatch.${wp.link ? ` <a href="${esc(wp.link)}" target="_blank" rel="noopener">All options</a>` : ''}</span>`
-      : `<span class="fine" style="margin:0;display:block">${x.wpErr ? 'Couldn\u2019t check right now.' : 'No streaming service is listed for ' + esc(regionName) + ' yet.'}</span>`) + '</div>';
+    const pv = p => `<span class="pv">${p.l ? `<img src="${IMG}w92${esc(p.l)}" alt="" loading="lazy">` : ''}${esc(p.n)}</span>`, wp = x.wp, any = wp && (wp.stream.length || wp.rent.length);
+    h += `<div class="wp"><div class="wph"><b>Where to watch in ${esc(regionName)}</b><span class="fine">${wp && wp.link ? `<a href="${esc(wp.link)}" target="_blank" rel="noopener">All options</a> · ` : ''}JustWatch</span></div><div class="pvs">`
+      + (wp === undefined ? '' : any ? wp.stream.map(pv).join('') + (wp.rent.length ? '<span class="fine">Rent or buy:</span>' + wp.rent.map(pv).join('') : '')
+        : `<span class="fine">${x.wpErr ? 'Couldn\u2019t check right now.' : 'No streaming service is listed yet.'}</span>`) + '</div></div>';
   }
   h += `<div class="acts"><button class="btn${e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!e.f}">⚑ ${e.f ? 'Flagged' : 'Flag to watch'}</button>`;
   if (rel) {
@@ -769,7 +769,7 @@ function vSheet(soft) {
   const inl = Object.keys(e.l || {});
   if (user) h += `<button class="btn${listOpen || inl.length ? ' on' : ''}" data-act="ltog" aria-expanded="${listOpen}">☰ Lists${inl.length ? ' <small>' + inl.length + '</small>' : ''}</button>`;
   if (x.yt) h += `<a class="btn" href="https://www.youtube.com/watch?v=${esc(x.yt)}" target="_blank" rel="noopener">▶ Trailer</a>`;
-  else if (x.yt === undefined && hasTmdb) h += '<button class="btn" disabled>▶ Trailer</button>';
+  else if (hasTmdb) h += `<button class="btn" disabled>${x.yt === undefined ? '▶ Trailer' : 'No trailer'}</button>`;   // the button keeps its place either way
   h += '</div>';
   if (listOpen && user) { const names = listNames();
     h += `<div class="lbox srow"><div class="fine" style="margin:0 0 6px">${names.length ? 'Tap a list to add or remove this title' : 'You have no lists yet. Name your first one, for example a watch order.'}</div>`
@@ -813,6 +813,7 @@ function vSheet(soft) {
 
 /* ---------- account ---------- */
 function vAuth() {
+  $('#sheet').classList.remove('full');
   if (authMode === 'reset') {
     sheetBody().innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
       <h3 style="font-size:30px;margin-bottom:6px">Choose a new password</h3>
@@ -966,7 +967,9 @@ const replyNew = () => recSent().filter(r => r.reply && r.replied_at && Date.par
 function replyLooked() { const nw = replyNew(); if (!nw.length) return; nw.forEach(r => replyHot.add(r.id)); replySeen = Math.max(Date.now(), ...nw.map(r => Date.parse(r.replied_at) || 0)); try { localStorage.setItem(RSEEN, String(replySeen)); } catch (err) { /* blocked */ } setTimeout(vWho, 0); }
 let recMore = false;
 const recKey = r => keyOf(r.media, r.tmdb_id);
-const recLite = r => ({ t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' });
+const recLite = r => { const o = { t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' }, k = keyOf(r.media, r.tmdb_id);
+  if (!lite[k] && (r.media === 'movie' || r.media === 'tv')) lite[k] = { media: r.media, id: r.tmdb_id, t: o.t, p: o.p, k: o.k, y: 0, date: '' };
+  return o; };
 const recAcked = r => { const e = mine[recKey(r)]; return !!(e && Array.isArray(e.rk) && e.rk.includes(r.id)); };   // I added it or tapped "Got it"; kept in my own list entry so it follows me across devices
 const recInbox = () => user ? social.recAll.filter(r => r.to_user === user.id && !recAcked(r)) : [];
 const recSent = () => user ? social.recAll.filter(r => r.from_user === user.id) : [];
