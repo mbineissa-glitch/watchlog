@@ -471,7 +471,7 @@ function fyAdopt(picks) {
 }
 const fyList = k => fy.picks[k].filter(o => !mine[keyOf(o.media, o.id)]);   // hide anything that has since joined your list
 function fyReset() { fy.status = 'idle'; fy.sig = ''; fy.at = 0; fy.picks = { film: [], show: [], anime: [] }; try { localStorage.removeItem(FY); } catch (err) { /* ignore */ } }
-function repaintFy() { if (view === 'home') vHome(); else if (view === 'discover' && disc.k === 'foryou' && !disc.q.trim()) vDiscover(); }
+function repaintFy() { if (view === 'discover' && disc.k === 'foryou' && !disc.q.trim()) vDiscover(); }   // For you lives in Discover only
 if (cached) { try { const c = JSON.parse(localStorage.getItem(FY) || 'null'); if (c && c.uid === cachedUid && c.picks) { fyAdopt(c.picks); fy.sig = c.sig; fy.at = c.at; fy.status = 'ready'; } } catch (err) { /* no saved picks */ } }
 async function loadForYou(force) {
   if (!user || !loaded || !hasTmdb || fy.status === 'loading') return;
@@ -580,14 +580,12 @@ function vHome() {
   const kmax = Math.max(1, ...Object.values(byK));
   const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
   const watching = list.filter(x => isSeries(x.m) && phase(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
-  const unf = list.filter(x => phase(x.e, x.m) === 'unfinished').length;
+  const unf = list.filter(x => phase(x.e, x.m) === 'unfinished').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
   const cont = watching.filter(x => newSeason(x.e, x.m)).concat(watching.filter(x => !newSeason(x.e, x.m)));   // a new season that is out goes first
   const soon = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'done' && comingSeason(x.m)).sort((a, b) => comingSeason(a.m).d.localeCompare(comingSeason(b.m).d));
   const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none');
   const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
   const hrs = Math.floor(min / 60);
-  const fyHome = [];
-  if (fy.status === 'ready') { const ls = ['film', 'show', 'anime'].map(fyList); for (let n = 0; n < 4; n++) ls.forEach(l => { if (l[n]) fyHome.push(l[n]); }); }
   const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;
   const keep = {}; el.querySelectorAll('.rail[id]').forEach(r => { keep[r.id] = r.scrollLeft; });
   const html = `<div class="sec"><div class="tiles">
@@ -606,8 +604,10 @@ function vHome() {
   }).join('') + soon.slice(0, 3).map(({ key, m }) => { const cs = comingSeason(m);
     return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)} <span class="pill muted">New season soon</span></b><span>Season ${cs.n} starts ${esc(fmtDate(cs.d))}. You are caught up.</span></div><span></span></div>`;
   }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}
-    ${unf ? `<p class="fine unf"><a href="#list" data-act="goto" data-st="unfinished" data-sort="recent">${unf} unfinished</a> · stopped by you, or no episode logged for ${IDLE_DAYS} days</p>` : ''}</div>
-  ${fyHome.length ? `<div class="sec"><h2>For you<a class="more" href="#discover" data-act="gofy">See all</a></h2><div class="rail" id="rail-foryou">${fyHome.map(o => card(keyOf(o.media, o.id), o)).join('')}</div></div>` : ''}
+    ${unf.length ? `<a class="ubox" href="#list" data-act="goto" data-st="unfinished" data-sort="recent" aria-label="Unfinished: ${unf.length} ${unf.length === 1 ? 'title' : 'titles'}. Open the list">
+      <span class="ustack n${Math.min(3, unf.length)}" aria-hidden="true">${unf.slice(0, 3).map(({ m }) => `<i class="k-${m.k}" style="--h:${hue(m.t)}">${m.p ? `<img src="${IMG}w154${esc(m.p)}" alt="" loading="lazy">` : ''}</i>`).join('')}</span>
+      <span class="uinfo"><b>Unfinished <em>${unf.length}</em></b><span><u>${esc(unf.slice(0, 2).map(x => x.m.t).join(', '))}</u>${unf.length > 2 ? '<s>+' + (unf.length - 2) + ' more</s>' : ''}</span></span>
+      <span class="uchev" aria-hidden="true">›</span></a>` : ''}</div>
   <div class="sec"><h2>Your top rated${top.length ? go('all', 'rate') : ''}</h2>${top.length ? '<div class="rail" id="rail-top">' + top.map((x, i) => rcard(x.key, x.m, i + 1, rating(x.e, x.m))).join('') + '</div>'
     : '<p class="empty">Rate a film, or a season of a series, and your best ten line up here.</p>'}</div>
   <div class="sec"><h2>Flagged to watch <small>${flagged.length || ''}</small>${flagged.length ? go('flag', 'recent') : ''}</h2>${flagged.length ? '<div class="rail" id="rail-flag">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
