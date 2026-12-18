@@ -20,7 +20,14 @@ let authReady = !sb, cached = false, cachedUid = null, loadFailed = false;
 const CACHE = 'wl-cache-v1';
 const hasData = () => loaded || cached;      // there is a list to show
 const isOut = () => authReady && !user;      // definitely signed out (not just still starting up)
-function put(el, h) { if (el.__h === h) return false; el.__h = h; el.innerHTML = h; return true; } // skip redraws that change nothing
+function put(el, h) {   // skip redraws that change nothing; when something did change, keep the pictures that are already loaded so they never blink
+  if (el.__h === h) return false; el.__h = h;
+  const old = el.getElementsByTagName('img'); let keep = null;
+  if (old.length && old.length <= 300) { keep = new Map(); for (const i of old) if (i.complete && i.naturalWidth) keep.set(i.getAttribute('src'), i); }
+  el.innerHTML = h;
+  if (keep && keep.size) for (const n of [...el.getElementsByTagName('img')]) { const src = n.getAttribute('src'), o = keep.get(src); if (o) { keep.delete(src); n.replaceWith(o); } }
+  return true;
+}
 function writeCache() { if (!user || !loaded) return; try { localStorage.setItem(CACHE, JSON.stringify({ uid: user.id, mine })); } catch (err) { /* storage full or blocked */ } }
 function dropCache() { cached = false; cachedUid = null; try { localStorage.removeItem(CACHE); } catch (err) { /* ignore */ } }
 let cacheT; const cacheSoon = () => { clearTimeout(cacheT); cacheT = setTimeout(writeCache, 800); };
@@ -61,6 +68,7 @@ function tm(path, params = {}) {
 }
 const kindOf = (media, gids, lang) => (gids || []).includes(16) && lang === 'ja' ? 'anime' : media === 'movie' ? 'film' : 'show';
 const keyOf = (media, id) => media + '-' + id;
+const brief = {};   // key -> { ov, gi }: summary and genre ids from list results
 function toLite(r, media) {
   media = media || r.media_type;
   if (media !== 'movie' && media !== 'tv') return null;
@@ -68,6 +76,7 @@ function toLite(r, media) {
   const o = { media, id: r.id, t: r.title || r.name || 'Untitled', p: r.poster_path || '', date, y: Number(date.slice(0, 4)) || 0,
     k: kindOf(media, r.genre_ids, r.original_language), vote: r.vote_average || 0 };
   lite[keyOf(media, r.id)] = o;
+  if (r.overview || (r.genre_ids && r.genre_ids.length)) brief[keyOf(media, r.id)] = { ov: r.overview || '', gi: r.genre_ids || [] };
   return o;
 }
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
@@ -357,10 +366,13 @@ function entries() { return Object.entries(mine).map(([key, e]) => ({ key, e, m:
 const split = key => { const i = key.indexOf('-'); return [key.slice(0, i), Number(key.slice(i + 1))]; };
 
 /* ---------- pieces ---------- */
-function poster(key, o, sm) {
+const imgSeen = {}, lowFirst = {};   // poster path -> largest size already put on screen (1 small, 2 large)
+function poster(key, o, sm, eager) {
   const e = mine[key], m = metaOf(key), done = m && e && stateOf(e, m) === 'done';
-  return `<div class="poster k-${o.k}${sm ? ' sm' : ''}" style="--h:${hue(o.t)}">`
-    + (o.p ? `<img src="${IMG}${sm ? 'w154' : 'w342'}${esc(o.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(o.t)}</span>`)
+  const low = !sm && o.p && (lowFirst[o.p] || (imgSeen[o.p] >= 1 && imgSeen[o.p] < 2)); if (low) lowFirst[o.p] = 1;
+  if (o.p) imgSeen[o.p] = Math.max(imgSeen[o.p] || 0, sm ? 1 : 2);
+  return `<div class="poster k-${o.k}${sm ? ' sm' : ''}" style="--h:${hue(o.t)}${low ? `;background-image:url(${IMG}w154${esc(o.p)});background-size:cover;background-position:center` : ''}">`
+    + (o.p ? `<img src="${IMG}${sm ? 'w154' : 'w342'}${esc(o.p)}" alt=""${eager ? '' : ' loading="lazy"'}>` : `<span class="pt">${esc(o.t)}</span>`)
     + `<i class="kb">${KIND[o.k]}</i>` + (sm ? '' : scoreHTML(key, o.vote))
     + `<button class="fl${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-label="${e && e.f ? 'Remove flag from' : 'Flag'} ${esc(o.t)}" aria-pressed="${!!(e && e.f)}">⚑</button>`
     + (done ? '<span class="dn">Done</span>' : '') + '</div>';
@@ -396,11 +408,14 @@ function rcard(key, m, rank, r) {
 const FY = 'wl-foryou-v1', fyOpen = {};
 const fy = { status: 'idle', sig: '', at: 0, picks: { film: [], show: [], anime: [] } };
 let genreNames = null;
+const GENRES = 'wl-genres-v1';
+try { const g = JSON.parse(localStorage.getItem(GENRES) || 'null'); if (g && g.movie && g.tv) genreNames = g; } catch (err) { /* fetched below */ }
 const hash = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0; return h.toString(36); };
 async function loadGenres() {
   if (genreNames) return genreNames;
   const [a, b] = await Promise.all([tm('/genre/movie/list'), tm('/genre/tv/list')]), names = { movie: {}, tv: {} };
   (a.genres || []).forEach(g => { names.movie[g.id] = g.name; }); (b.genres || []).forEach(g => { names.tv[g.id] = g.name; });
+  try { localStorage.setItem(GENRES, JSON.stringify(names)); } catch (err) { /* storage full or blocked */ }
   return (genreNames = names);
 }
 function fySeeds() {   // up to 20 finished titles of each kind, most recent first
@@ -703,18 +718,26 @@ async function openTitle(key) {
     }
   } catch (err) { if (cur === key) toast(err.message || 'Couldn\u2019t load details.'); }
 }
+function provMeta(key) {   // what the list already told us about a title, shaped like its full details
+  const o = lite[key]; if (!o) return null;
+  const media = split(key)[0], b = brief[key] || {}, names = (genreNames && genreNames[media]) || {};
+  const m = { t: o.t, p: o.p || '', k: o.k, y: o.y, date: o.date || '', g: (b.gi || []).map(i => names[i]).filter(Boolean).slice(0, 3), prov: 1 };
+  if (media === 'tv') m.s = []; else m.min = 0;
+  return m;
+}
 const sheetBody = () => { const b = $('#sheet-body'); b.__h = null; return b; };
 function vSheet(soft) {
   if (authMode) return vAuth();
   if (!cur) { $('#scrim').hidden = true; return; }
   if (soft && (starDrag || (document.activeElement && document.activeElement.closest('#sheet select, #sheet .recbox, #sheet .lbox, #sheet .wdbox')))) return;
-  const key = cur, m = metaOf(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
+  const key = cur, m = metaOf(key) || provMeta(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
-  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
+  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
-  const len = ser ? (outSeasons(m).length > 1 ? outSeasons(m).length + ' seasons, ' : '') + totalEps(m) + ' episodes' : (m.min ? fmtTime(m.min) : '');
-  const cs = ser ? comingSeason(m) : null;
+  const epsAll = ser ? (totalEps(m) || m.s.reduce((a, x2) => a + x2.c, 0)) : 0;
+  const len = ser ? (epsAll ? (outSeasons(m).length > 1 ? outSeasons(m).length + ' seasons, ' : '') + epsAll + ' episodes' : '') : (m.min ? fmtTime(m.min) : '');
+  const cs = ser && outSeasons(m).length ? comingSeason(m) : null;   // a first season that has not started is already covered by the "Out" date
   h += `<div class="meta">${esc([m.y || '', len].filter(Boolean).join(' · '))}<span class="rs" data-sr="${key}">${scoreLine(key)}</span></div>
     <div class="pills"><span class="pill ${m.k}">${KIND[m.k]}</span>${(m.g || []).map(g => `<span class="pill muted">${esc(g)}</span>`).join('')}
     ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? '<span class="pill muted">Watching</span>' : ''}
@@ -725,11 +748,13 @@ function vSheet(soft) {
     ${ser && m.next && m.next.d >= today() ? `<div class="meta">Next episode: ${esc(fmtDate(m.next.d))} (S${m.next.s} E${m.next.e})</div>` : ''}
   </div></div>`;
   if (wdOpen && (ser ? s === 'done' : !!e.w)) h += `<div class="wdbox srow"><label class="fine" for="wd-in" style="margin:0">${ser ? 'The day you finished it' : 'The day you watched it'}</label><div class="lnew"><input type="date" id="wd-in" max="${today()}" value="${esc(e.wd || today())}"><button class="btn pri" data-act="wdsave" data-key="${key}">Save</button>${e.wd ? `<button class="btn" data-act="wdclear" data-key="${key}">No date</button>` : ''}</div></div>`;
+  const hd = h; h = '';   // everything above is the header: it is drawn once and left alone while the rest fills in
   h += friendLines(key);
-  if (x.overview) h += `<p class="over">${esc(x.overview)}</p>`;
+  const ov = x.overview || (brief[key] || {}).ov || '';
+  if (ov) h += `<p class="over">${esc(ov)}</p>`;
   if (hasTmdb) {
     const pv = p => `<span class="pv">${p.l ? `<img src="${IMG}w92${esc(p.l)}" alt="" loading="lazy">` : ''}${esc(p.n)}</span>`, wp = x.wp;
-    h += '<div class="wp"><b>Where to watch in ' + esc(regionName) + '</b>' + (wp === undefined ? '<span class="fine sk" style="margin:0;display:block">Checking…</span>' : wp && (wp.stream.length || wp.rent.length)
+    h += '<div class="wp"><b>Where to watch in ' + esc(regionName) + '</b>' + (wp === undefined ? '<span class="fine" style="margin:0;display:block">&nbsp;</span>' : wp && (wp.stream.length || wp.rent.length)
       ? (wp.stream.length ? `<div class="pvs">${wp.stream.map(pv).join('')}</div>` : '') + (wp.rent.length ? `<div class="pvs"><span class="fine" style="margin:0">Rent or buy:</span>${wp.rent.map(pv).join('')}</div>` : '')
         + `<span class="fine" style="margin:0;display:block">Streaming data by JustWatch.${wp.link ? ` <a href="${esc(wp.link)}" target="_blank" rel="noopener">All options</a>` : ''}</span>`
       : `<span class="fine" style="margin:0;display:block">${x.wpErr ? 'Couldn\u2019t check right now.' : 'No streaming service is listed for ' + esc(regionName) + ' yet.'}</span>`) + '</div>';
@@ -738,6 +763,7 @@ function vSheet(soft) {
   if (rel) {
     if (ser && m.s.length) h += `<button class="btn pri" data-act="all" data-key="${key}">Mark all watched</button><button class="btn" data-act="clear" data-key="${key}">Clear progress</button>`;
     else if (!ser) h += `<button class="btn${e.w ? ' on' : ' pri'}" data-act="watch" data-key="${key}">${e.w ? '✓ Watched (undo)' : 'Mark watched'}</button>`;
+    else if (m.prov) h += '<button class="btn pri" disabled>Mark all watched</button><button class="btn" disabled>Clear progress</button>';   // same buttons, live once the episode list is known
   }
   if (social.friends.length) h += `<button class="btn${recOpen ? ' on' : ''}" data-act="rectog">Recommend</button>`;
   const inl = Object.keys(e.l || {});
@@ -768,7 +794,9 @@ function vSheet(soft) {
       ${rateOpen === sk ? starsHTML(key, n, sr, 'Your rating for ' + name) : ''}
       <div class="bar ${m.k}"><i style="width:${Math.round(w / c * 100)}%"></i></div>${list}</div>`;
   }).join('');
-  if (rel && (ser || m.min)) h += `<p class="fine">Screen time counted: ${fmtTime(minutes(e, m))}${ser ? '' : ''}.</p>`;
+  if (m.prov && rel && ser) h += '<p class="meta sk">Loading episodes…</p>';
+  if (rel && !m.prov && (ser || m.min)) h += `<p class="fine">Screen time counted: ${fmtTime(minutes(e, m))}.</p>`;
+  const md = h; h = '';
   if (x.col) {
     const parts = collections[x.col.id];
     if (parts && parts.length > 1) {
@@ -778,7 +806,9 @@ function vSheet(soft) {
   }
   if (!x.col && related[key] && related[key].length)
     h += `<div class="sec" style="margin:24px 0 0"><h2>Related titles <small>similar picks from TMDB</small></h2><div class="grid">${related[key].map(o => card(keyOf(o.media, o.id), o, true)).join('')}</div></div>`;
-  put($('#sheet-body'), h); $('#scrim').hidden = false;
+  const body = $('#sheet-body');
+  if (!$('#sh-a')) { body.__h = null; body.innerHTML = '<div id="sh-a"></div><div id="sh-b"></div><div id="sh-c"></div>'; }
+  put($('#sh-a'), hd); put($('#sh-b'), md); put($('#sh-c'), h); $('#scrim').hidden = false;
 }
 
 /* ---------- account ---------- */
@@ -1438,9 +1468,20 @@ document.addEventListener('keydown', ev => {
   const v = Math.max(0.5, Math.min(10, (Number(row.dataset.v) || 0) + step)), key = row.dataset.key, s = row.dataset.s; starPaint(row, v);
   clearTimeout(starKeyT); starKeyT = setTimeout(() => { saveRating(key, s, v).then(() => { const again = document.querySelector('[data-stars][data-key="' + key + '"][data-s="' + s + '"]'); if (again) again.focus(); }); }, 500);
 });
+function warm(key) {
+  const [media, id] = split(key); if ((media !== 'movie' && media !== 'tv') || !id) return;
+  fetchMeta(media, id).catch(() => {});
+  const o = lite[key] || metaOf(key); if (o && o.p && imgSeen[o.p] === 1) { imgSeen[o.p] = 1.5; new Image().src = IMG + 'w342' + o.p; }
+}
+let hoverT;
+document.addEventListener('pointerover', ev => {
+  if (ev.pointerType !== 'mouse' || !hasTmdb) return;
+  const c = ev.target.closest && ev.target.closest('[data-act="open"][data-key]'); clearTimeout(hoverT);
+  if (c) { const k = c.dataset.key; hoverT = setTimeout(() => warm(k), 90); }
+}, { passive: true });
 document.addEventListener('pointerdown', ev => {
   const c = hasTmdb && ev.target.closest && ev.target.closest('[data-act="open"][data-key]'); if (!c || ev.target.closest('button')) return;
-  const [media, id] = split(c.dataset.key); if ((media === 'movie' || media === 'tv') && id) fetchMeta(media, id).catch(() => {});
+  warm(c.dataset.key);
 }, { passive: true });
 document.addEventListener('change', ev => {
   const el = ev.target, ds = el.dataset;
@@ -1538,6 +1579,7 @@ function applyTheme(t) {
   try { if (sessionStorage.getItem('wl-reload') === String(BUILD)) return; sessionStorage.setItem('wl-reload', String(BUILD)); } catch (err) { if (/[?&]v=/.test(location.search)) return; }
   location.replace(location.pathname + '?v=' + Date.now() + location.hash);
 })();
+if (hasTmdb && !genreNames) loadGenres().catch(() => {});
 setupNotice();
 route();
 if (sb) {
