@@ -790,6 +790,9 @@ function setupNotice() {
   const el = $('#v-setup'); el.hidden = false;
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
+/* An older saved copy of the page may lack newer sections: add them, and fetch the fresh page once. */
+['profile', 'friend'].forEach(v => { if (!$('#v-' + v)) { const sec = document.createElement('section'); sec.id = 'v-' + v; sec.dataset.view = v; sec.hidden = true; $('main').appendChild(sec); } });
+if (!$('#v-import') && !/[?&]v=/.test(location.search)) location.replace(location.pathname + '?v=' + Date.now() + location.hash);
 setupNotice();
 route();
 if (sb) {
