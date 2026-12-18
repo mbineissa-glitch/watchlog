@@ -14,6 +14,22 @@ const hasSb = !!(C.SUPABASE_URL || '').trim() && !!(C.SUPABASE_KEY || '').trim()
 const sb = hasSb ? window.supabase.createClient(C.SUPABASE_URL.trim(), C.SUPABASE_KEY.trim()) : null;
 
 let user = null, mine = {}, loaded = false;
+/* Start-up: show the last list saved on this device at once, then swap in fresh data when it arrives. */
+let authReady = !sb, cached = false, cachedUid = null, loadFailed = false;
+const CACHE = 'wl-cache-v1';
+const hasData = () => loaded || cached;      // there is a list to show
+const isOut = () => authReady && !user;      // definitely signed out (not just still starting up)
+function put(el, h) { if (el.__h === h) return false; el.__h = h; el.innerHTML = h; return true; } // skip redraws that change nothing
+function writeCache() { if (!user || !loaded) return; try { localStorage.setItem(CACHE, JSON.stringify({ uid: user.id, mine })); } catch (err) { /* storage full or blocked */ } }
+function dropCache() { cached = false; cachedUid = null; try { localStorage.removeItem(CACHE); } catch (err) { /* ignore */ } }
+let cacheT; const cacheSoon = () => { clearTimeout(cacheT); cacheT = setTimeout(writeCache, 800); };
+const waiters = [];
+const settled = () => authReady && (!user || loaded || loadFailed);
+const waitReady = () => settled() ? Promise.resolve() : new Promise(r => waiters.push(r));
+function settle() { if (settled()) waiters.splice(0).forEach(r => r()); }
+if (sb) { try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c && c.uid && c.mine) { mine = c.mine; cachedUid = c.uid; cached = true; } } catch (err) { /* no saved copy */ } }
+const SKELETON = '<div class="sec"><div class="tiles"><div class="tile big sk" style="height:86px"></div>' + '<div class="tile sk" style="height:62px"></div>'.repeat(6)
+  + '</div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
 let view = 'home', cur = null, authMode = null;
 const disc = { k: 'film', sort: 'popular', page: 0, pages: 1, items: [], q: '', busy: false, token: 0 };
 const lf = { k: 'all', st: 'all', sort: 'recent' };
@@ -157,13 +173,13 @@ function rcard(key, m, rank, r) {
 /* ---------- views ---------- */
 function vHome() {
   const el = $('#v-home');
-  if (!user) {
-    el.innerHTML = `<div class="sec"><h2>Your watch history, in one place</h2>
+  if (isOut()) {
+    put(el, `<div class="sec"><h2>Your watch history, in one place</h2>
       <p class="empty">Sign in to keep your own list of films, shows and anime: what you watched, where you stopped, your ratings and your screen time. You can browse Discover and Upcoming without an account.</p>
-      <div class="acts"><button class="btn pri" data-act="login">Sign in or create an account</button></div></div>`;
+      <div class="acts"><button class="btn pri" data-act="login">Sign in or create an account</button></div></div>`);
     return;
   }
-  if (!loaded) { el.innerHTML = '<p class="empty">Loading your list…</p>'; return; }
+  if (!hasData()) { put(el, SKELETON); return; }
   const list = entries();
   let min = 0, done = 0, eps = 0, films = 0; const rs = [], byK = { film: 0, show: 0, anime: 0 }, byG = {};
   for (const { e, m } of list) {
@@ -181,7 +197,7 @@ function vHome() {
   const hrs = Math.floor(min / 60);
   const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;
   const keep = {}; el.querySelectorAll('.rail[id]').forEach(r => { keep[r.id] = r.scrollLeft; });
-  el.innerHTML = `<div class="sec"><div class="tiles">
+  const html = `<div class="sec"><div class="tiles">
     <div class="tile big"><div><span>Screen time</span><b>${fmtTime(min)}</b></div>${hrs >= 48 ? '<em>' + hrs.toLocaleString() + ' hours</em>' : ''}</div>
     <div class="tile"><b>${done}</b><span>Completed</span></div>
     <div class="tile"><b>${films}</b><span>Films</span></div>
@@ -206,6 +222,7 @@ function vHome() {
       `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${fmtTime(x)}</span></div>`).join('') + '</div>'
       : '<p class="empty">Your genres appear once you log something.</p>'}</div>
   </div>`;
+  if (!put(el, html)) return;
   Object.keys(keep).forEach(id => { const r = $('#' + id); if (r) r.scrollLeft = keep[id]; });
 }
 
@@ -240,20 +257,20 @@ function vDiscover() {
   document.querySelectorAll('[data-act="dk"]').forEach(c => c.classList.toggle('on', c.dataset.k === disc.k && !disc.q.trim()));
   $('#d-sort').disabled = !!disc.q.trim();
   const g = $('#d-grid');
-  if (!disc.items.length) g.innerHTML = `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`;
-  else g.innerHTML = disc.items.map(o => card(keyOf(o.media, o.id), o, true)).join('');
+  if (!disc.items.length) put(g, `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`);
+  else put(g, disc.items.map(o => card(keyOf(o.media, o.id), o, true)).join(''));
   const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
 }
 function vList() {
   document.querySelectorAll('[data-act="lk"]').forEach(c => c.classList.toggle('on', c.dataset.k === lf.k));
   const g = $('#l-grid'), cnt = $('#l-count');
-  if (!user) { cnt.textContent = ''; g.innerHTML = '<p class="empty" style="grid-column:1/-1">Sign in to see your list.</p>'; return; }
-  if (!loaded) { cnt.textContent = ''; g.innerHTML = '<p class="empty" style="grid-column:1/-1">Loading your list…</p>'; return; }
+  if (isOut()) { cnt.textContent = ''; put(g, '<p class="empty" style="grid-column:1/-1">Sign in to see your list.</p>'); return; }
+  if (!hasData()) { cnt.textContent = ''; put(g, '<p class="empty" style="grid-column:1/-1">Loading your list…</p>'); return; }
   let l = entries().filter(({ e, m }) => (lf.k === 'all' || m.k === lf.k) && (lf.st === 'all' || (lf.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === lf.st)));
   const by = { recent: (a, b) => (b.e.u || 0) - (a.e.u || 0), az: (a, b) => a.m.t.localeCompare(b.m.t), rate: (a, b) => rating(b.e, b.m) - rating(a.e, a.m), year: (a, b) => (b.m.y || 0) - (a.m.y || 0) };
   l.sort(by[lf.sort]);
   cnt.textContent = l.length + (l.length === 1 ? ' title' : ' titles');
-  g.innerHTML = l.length ? l.map(x => card(x.key, x.m, 'w')).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>';
+  put(g, l.length ? l.map(x => card(x.key, x.m, 'w')).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>');
 }
 async function loadUpcoming() {
   if (up.loaded || !hasTmdb) return; up.loaded = true;
@@ -282,9 +299,9 @@ function vUpcoming() {
   yours.sort((a, b) => a.d.localeCompare(b.d));
   const sec = (title, l) => `<div class="sec"><h2>${title}</h2>${l.length ? '<div class="ulist">' + l.map(o => uRow(keyOf(o.media, o.id), o, fmtDate(o.date), '')).join('') + '</div>'
     : `<p class="empty">${up.loaded && hasTmdb ? 'Nothing dated right now.' : 'Loading…'}</p>`}</div>`;
-  $('#v-upcoming').innerHTML = `<div class="sec"><h2>From your list <small>new episodes and flagged releases</small></h2>${yours.length ? '<div class="ulist">' + yours.map(x => x.h).join('') + '</div>'
+  put($('#v-upcoming'), `<div class="sec"><h2>From your list <small>new episodes and flagged releases</small></h2>${yours.length ? '<div class="ulist">' + yours.map(x => x.h).join('') + '</div>'
     : '<p class="empty">Flag an unreleased title, or track a show that is still airing, and its next date appears here. To follow something with no date yet, find it with search in Discover and flag it.</p>'}</div>`
-    + sec('Films', up.film) + sec('Shows', up.show) + sec('Anime', up.anime);
+    + sec('Films', up.film) + sec('Shows', up.show) + sec('Anime', up.anime));
 }
 
 /* ---------- title sheet ---------- */
@@ -307,14 +324,15 @@ async function openTitle(key) {
     }
   } catch (err) { if (cur === key) toast(err.message || 'Couldn\u2019t load details.'); }
 }
+const sheetBody = () => { const b = $('#sheet-body'); b.__h = null; return b; };
 function vSheet(soft) {
   if (authMode) return vAuth();
   if (!cur) { $('#scrim').hidden = true; return; }
   if (soft && document.activeElement && document.activeElement.closest('#sheet .sc, #sheet .recbox')) return;
   const key = cur, m = metaOf(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
-  if (!o) { $('#sheet-body').innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
+  if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
-  if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; $('#sheet-body').innerHTML = h; $('#scrim').hidden = false; return; }
+  if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
   const len = ser ? (m.s.length > 1 ? m.s.length + ' seasons, ' : '') + totalEps(m) + ' episodes' : (m.min ? fmtTime(m.min) : '');
   h += `<div class="meta">${esc([m.y || '', len, x.vote ? 'TMDB ' + (Math.round(x.vote * 10) / 10) : ''].filter(Boolean).join(' · '))}</div>
@@ -359,13 +377,13 @@ function vSheet(soft) {
   }
   if (!x.col && related[key] && related[key].length)
     h += `<div class="sec" style="margin:24px 0 0"><h2>Related titles <small>similar picks from TMDB</small></h2><div class="grid">${related[key].map(o => card(keyOf(o.media, o.id), o, true)).join('')}</div></div>`;
-  $('#sheet-body').innerHTML = h; $('#scrim').hidden = false;
+  put($('#sheet-body'), h); $('#scrim').hidden = false;
 }
 
 /* ---------- account ---------- */
 function vAuth() {
   if (authMode === 'reset') {
-    $('#sheet-body').innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
+    sheetBody().innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
       <h3 style="font-size:30px;margin-bottom:6px">Choose a new password</h3>
       <form class="form" id="resetform" novalidate>
         <label>New password<input id="au-new" type="password" autocomplete="new-password" minlength="6" required></label>
@@ -383,7 +401,7 @@ function vAuth() {
     });
     return;
   }
-  $('#sheet-body').innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
+  sheetBody().innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
     <h3 style="font-size:30px;margin-bottom:6px">Your account</h3><p class="meta">Sign in with your email and a password. New here? Fill both in and choose Create account.</p>
     <form class="form" id="authform" novalidate>
       <label>Email<input id="au-email" type="email" autocomplete="email" required></label>
@@ -406,21 +424,26 @@ function vAuth() {
 }
 function vWho() {
   const w = $('#who'), n = social.incoming.length + social.recs.length;
-  document.body.classList.toggle('signed-in', !!user);
+  document.body.classList.toggle('signed-in', !!user || (!authReady && cached));
   document.querySelectorAll('.tabbar .dot').forEach(d => { d.hidden = !n; d.textContent = n || ''; });
-  if (!sb) { w.innerHTML = ''; return; }
-  w.innerHTML = user ? `<a class="btn${n ? ' on' : ''}" href="#profile" style="gap:6px"><span>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Profile')}</span>${n ? '<b>' + n + '</b>' : ''}</a>` : '<button class="btn pri" data-act="login">Sign in</button>';
+  if (!sb) { put(w, ''); return; }
+  put(w, !authReady ? '' : user ? `<a class="btn${n ? ' on' : ''}" href="#profile" style="gap:6px"><span>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Profile')}</span>${n ? '<b>' + n + '</b>' : ''}</a>` : '<button class="btn pri" data-act="login">Sign in</button>');
 }
 let lastLoad = 0;
 async function loadMine(soft) {
   const me = user && user.id; if (!me) return;
-  if (!soft) { loaded = false; mine = {}; paintView(); }
+  if (!soft) { loaded = false; loadFailed = false; if (!cached) mine = {}; paintView(); }
   const r = await fetchEntries(me);
   if (!user || user.id !== me) return;
-  if (r.error) { if (!soft) toast('Couldn\u2019t load your list: ' + r.error.message); return; }
+  if (r.error) {
+    if (!soft) { loadFailed = true; toast(cached ? 'Couldn\u2019t refresh. Showing the list saved on this device.' : 'Couldn\u2019t load your list: ' + r.error.message); settle(); }
+    return;
+  }
   if (soft) Object.keys(inflight).concat(Object.keys(dirty)).forEach(k => { if (mine[k]) r.all[k] = mine[k]; else delete r.all[k]; });
-  mine = r.all; lastLoad = Date.now();
-  if (!loaded) { loaded = true; paint(true); refreshAiring(); } else paint(true);
+  const first = !loaded;
+  mine = r.all; lastLoad = Date.now(); loaded = true; cached = false; loadFailed = false;
+  writeCache(); paint(true); settle();
+  if (first) refreshAiring();
 }
 async function refreshAiring() {
   if (!hasTmdb) return;
@@ -545,7 +568,7 @@ function statsOf(list) {
 const listOf = map => Object.entries(map || {}).map(([key, e]) => ({ key, e, m: e.m })).filter(x => x.m && x.m.t);
 function vProfile() {
   const el = $('#v-profile');
-  if (!user) { el.innerHTML = '<div class="sec"><h2>Profile</h2><p class="empty">Sign in to set up your profile and add friends.</p><div class="acts"><button class="btn pri" data-act="login">Sign in</button></div></div>'; return; }
+  if (!user) { put(el, authReady ? '<div class="sec"><h2>Profile</h2><p class="empty">Sign in to set up your profile and add friends.</p><div class="acts"><button class="btn pri" data-act="login">Sign in</button></div></div>' : '<p class="empty sk">Loading…</p>'); return; }
   const a = document.activeElement; if (a && a.closest && a.closest('#v-profile') && /INPUT|TEXTAREA/.test(a.tagName)) return;
   const s = statsOf(entries());
   let h = `<div class="sec"><h2>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Your profile')}</h2>
@@ -579,7 +602,7 @@ function vProfile() {
     }
   }
   h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
-  el.innerHTML = h;
+  put(el, h);
 }
 function fcard(key, e, m) {
   const p = prog(e, m), r = rating(e, m), s = stateOf(e, m);
@@ -667,12 +690,13 @@ function save(key) {
   const q = e ? sb.from('entries').upsert({ user_id: user.id, media, tmdb_id: id, data: e, updated_at: new Date().toISOString() })
     : sb.from('entries').delete().eq('user_id', user.id).eq('media', media).eq('tmdb_id', id);
   inflight[key] = Promise.resolve(q).then(r => { if (r && r.error) toast('Couldn\u2019t save: ' + r.error.message); }, () => toast('Couldn\u2019t save. Check your connection.'))
-    .then(() => { delete inflight[key]; if (dirty[key]) { delete dirty[key]; save(key); } });
+    .then(() => { delete inflight[key]; cacheSoon(); if (dirty[key]) { delete dirty[key]; save(key); } });
 }
 async function mutate(key, fn) {
   if (!sb) { toast('Saving isn\u2019t set up yet. Finish the setup first.'); return; }
+  if (!settled()) { toast('Syncing your list…'); await waitReady(); }
   if (!user) { authMode = 'in'; vAuth(); toast('Sign in to keep your list.'); return; }
-  if (!loaded) { toast('Still loading your list. Try again in a moment.'); return; }
+  if (!loaded) { toast('Couldn\u2019t reach your list. Check your connection, then reopen the app.'); return; }
   let m = metaOf(key);
   if (!m) { const [media, id] = split(key); try { m = await fetchMeta(media, id); } catch (err) { toast(err.message || 'Couldn\u2019t load that title.'); return; } }
   const e = JSON.parse(JSON.stringify(mine[key] || {}));
@@ -853,14 +877,19 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
 setupNotice();
 route();
 if (sb) {
+  const signedOut = () => { mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; dropCache(); Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] }); };
   sb.auth.onAuthStateChange((event, session) => {
-    const u = session ? session.user : null;
+    const u = session ? session.user : null, first = !authReady;
+    authReady = true;
     if (event === 'PASSWORD_RECOVERY') { authMode = 'reset'; cur = null; setTimeout(vAuth, 0); }
-    if ((u && u.id) === (user && user.id)) return;
+    if ((u && u.id) === (user && user.id)) { if (first) { if (!u) signedOut(); paint(); settle(); } return; }
     user = u;
-    if (user) setTimeout(() => { loadMine(); loadSocial(); }, 0);
-    else { mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] }); paint(); }
+    if (user) {
+      if (cached && cachedUid !== user.id) { mine = {}; cached = false; }   // the saved copy belongs to someone else
+      paint(true);
+      setTimeout(() => { loadMine(); loadSocial(); }, 0);
+    } else { signedOut(); paint(); settle(); }
   });
-  sb.auth.getSession().then(({ data }) => { if (!data.session) paint(); });
+  sb.auth.getSession().then(({ data }) => { if (!data.session && !authReady) { authReady = true; signedOut(); paint(); settle(); } }, () => {});
 }
 })();
