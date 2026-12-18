@@ -222,5 +222,10 @@ textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);back
 <script>document.write('<script src="config.js?'+Date.now()+'"><\/script>')</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
 <script>document.write('<script src="app.js?'+Date.now()+'"><\/script>')</script>
+<script>
+/* When the app is reopened, pick up a newer version of the site if one was published. */
+(function(){var tag=null;function chk(){fetch('app.js?'+Date.now(),{method:'HEAD',cache:'no-store'}).then(function(r){var t=r.headers.get('etag')||r.headers.get('last-modified');if(!t)return;if(tag===null)tag=t;else if(t!==tag)location.replace(location.pathname+'?v='+Date.now()+location.hash)}).catch(function(){})}
+chk();document.addEventListener('visibilitychange',function(){if(!document.hidden)chk()})})();
+</script>
 </body>
 </html>
