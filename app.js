@@ -142,10 +142,16 @@ function card(key, o, add) {
     if (isSeries(m) && p > 0 && p < 1) sub = seen(e, m) + ' / ' + totalEps(m) + ' eps';
     else if (r) sub = (o.y || '') + ' · ★ ' + fmtR(r);
   }
+  const lab = (long, short) => `<span class="tl">${long}</span><span class="ts">${short}</span>`;
+  const watchBtn = `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}"${o.date && o.date > today() ? ' disabled' : ''} aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? lab('✓ Watched', '✓ Seen') : lab('Watched', 'Seen')}</button>`;
+  const btns = !add ? '' : add === 'w' ? `<div class="cbtn one">${watchBtn}</div>`
+    : `<div class="cbtn"><button class="btn${e ? ' on' : ''}" data-act="add" data-key="${key}" aria-label="${e ? 'Open' : 'Add'} ${esc(o.t)}">${e ? lab('✓ In list', 'Added') : '+ Add'}</button>${watchBtn}</div>`;
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o)}`
-    + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div>`
-    + (add ? `<div class="cbtn"><button class="btn${e ? ' on' : ''}" data-act="add" data-key="${key}">${e ? '✓ In list' : '+ Add'}</button>`
-      + `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}"${o.date && o.date > today() ? ' disabled' : ''} aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? '✓ Watched' : 'Watched'}</button></div>` : '') + '</article>';
+    + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div>${btns}</article>`;
+}
+function rcard(key, m, rank, r) {
+  return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(m.t)}, rated ${fmtR(r)}"><div class="poster k-${m.k}" style="--h:${hue(m.t)}">`
+    + (m.p ? `<img src="${IMG}w342${esc(m.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(m.t)}</span>`) + `<b class="rk">${rank}</b><span class="rt">★ ${fmtR(r)}</span></div><div class="ct">${esc(m.t)}</div></article>`;
 }
 
 /* ---------- views ---------- */
@@ -171,33 +177,36 @@ function vHome() {
   const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
   const cont = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
   const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none' && released(x.m));
-  const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m)).slice(0, 5);
+  const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
   const hrs = Math.floor(min / 60);
+  const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;
+  const keep = {}; el.querySelectorAll('.rail[id]').forEach(r => { keep[r.id] = r.scrollLeft; });
   el.innerHTML = `<div class="sec"><div class="tiles">
-    <div class="tile big"><b>${fmtTime(min)}</b><span>Screen time${hrs >= 48 ? ' (' + hrs.toLocaleString() + ' hours)' : ''}</span></div>
-    <div class="tile"><b>${done}</b><span>Titles completed</span></div>
-    <div class="tile"><b>${films}</b><span>Films watched</span></div>
-    <div class="tile"><b>${eps.toLocaleString()}</b><span>Episodes watched</span></div>
-    <div class="tile"><b>${avg ? fmtR(avg) : '–'}</b><span>Average rating${rs.length ? ' across ' + rs.length : ''}</span></div>
+    <div class="tile big"><div><span>Screen time</span><b>${fmtTime(min)}</b></div>${hrs >= 48 ? '<em>' + hrs.toLocaleString() + ' hours</em>' : ''}</div>
+    <div class="tile"><b>${done}</b><span>Completed</span></div>
+    <div class="tile"><b>${films}</b><span>Films</span></div>
+    <div class="tile"><b>${eps.toLocaleString()}</b><span>Episodes</span></div>
+    <div class="tile"><b>${avg ? fmtR(avg) : '–'}</b><span>Avg rating</span></div>
     <div class="tile"><b>${cont.length}</b><span>In progress</span></div>
-    <div class="tile"><b>${flagged.length}</b><span>Flagged, not started</span></div>
+    <div class="tile"><b>${flagged.length}</b><span>Flagged</span></div>
   </div></div>
-  <div class="sec"><h2>Continue watching</h2>${cont.length ? '<div class="clist">' + cont.map(({ key, e, m }) => {
-    const n = nextPos(e, m), air = m.next && m.next.d >= today() ? ' · new episode ' + fmtDate(m.next.d) : '';
-    return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}</b><span>${n ? 'Next: ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + n.i + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
+  <div class="sec"><h2>Continue watching${cont.length > 5 ? go('watching', 'recent') : ''}</h2>${cont.length ? '<div class="clist">' + cont.slice(0, 5).map(({ key, e, m }) => {
+    const n = nextPos(e, m), air = m.next && m.next.d >= today() ? ' · new ' + fmtDate(m.next.d).replace(/ \d{4}$/, '') : '';
+    return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}</b><span>${n ? 'Next ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + n.i + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
       + `<button class="btn" data-act="next" data-key="${key}" aria-label="Log one more episode of ${esc(m.t)}">+1 ep</button></div>`;
   }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}</div>
+  <div class="sec"><h2>Your top rated${top.length ? go('all', 'rate') : ''}</h2>${top.length ? '<div class="rail" id="rail-top">' + top.map((x, i) => rcard(x.key, x.m, i + 1, rating(x.e, x.m))).join('') + '</div>'
+    : '<p class="empty">Rate a film, or a season of a series, and your best ten line up here.</p>'}</div>
+  <div class="sec"><h2>Flagged to watch <small>${flagged.length || ''}</small>${flagged.length ? go('flag', 'recent') : ''}</h2>${flagged.length ? '<div class="rail" id="rail-flag">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
+    : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>
   <div class="sec two">
     <div><div class="h2"><h2>Time by category</h2></div><div class="bars">${['film', 'show', 'anime'].map(k =>
       `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${Math.round(byK[k] / 60)} h</span></div>`).join('')}</div></div>
     <div><div class="h2"><h2>Top genres by time</h2></div>${genres.length ? '<div class="bars">' + genres.map(([g, x]) =>
       `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${Math.round(x / 60)} h</span></div>`).join('') + '</div>'
       : '<p class="empty">Your genres appear once you log something.</p>'}</div>
-  </div>
-  <div class="sec"><h2>Flagged, not started <small>${flagged.length || ''}</small></h2>${flagged.length ? '<div class="grid">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
-    : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>
-  <div class="sec"><h2>Your top rated</h2>${top.length ? '<ol class="rank">' + top.map(x => `<li><span data-act="open" data-key="${x.key}">${esc(x.m.t)}</span><span>★ ${fmtR(rating(x.e, x.m))}</span></li>`).join('') + '</ol>'
-    : '<p class="empty">Rate a film, or a season of a series, and your best five show up here.</p>'}</div>`;
+  </div>`;
+  Object.keys(keep).forEach(id => { const r = $('#' + id); if (r) r.scrollLeft = keep[id]; });
 }
 
 function listReq(page) {
@@ -244,7 +253,7 @@ function vList() {
   const by = { recent: (a, b) => (b.e.u || 0) - (a.e.u || 0), az: (a, b) => a.m.t.localeCompare(b.m.t), rate: (a, b) => rating(b.e, b.m) - rating(a.e, a.m), year: (a, b) => (b.m.y || 0) - (a.m.y || 0) };
   l.sort(by[lf.sort]);
   cnt.textContent = l.length + (l.length === 1 ? ' title' : ' titles');
-  g.innerHTML = l.length ? l.map(x => card(x.key, x.m, true)).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>';
+  g.innerHTML = l.length ? l.map(x => card(x.key, x.m, 'w')).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>';
 }
 async function loadUpcoming() {
   if (up.loaded || !hasTmdb) return; up.loaded = true;
@@ -334,7 +343,7 @@ function vSheet(soft) {
       return `<button class="epi${on ? ' on' : ''}" data-act="epi" data-key="${key}" data-s="${n}" data-i="${ep.i}" aria-pressed="${on}"${un && !on ? ' disabled' : ''}><span class="ck">${on ? '✓' : ''}</span><span class="en">E${ep.num}</span><span class="et">${esc(ep.name || 'Episode ' + ep.num)}</span><span class="ed">${un ? (ep.date ? 'Airs ' + esc(fmtDate(ep.date)) : 'Not aired') : esc(fmtDate(ep.date))}</span></button>`; }).join('') + '</div>'
       : '<p class="meta">Loading episodes…</p>';
     return `<div class="srow"><div class="sl"><b>${name}</b><span>${w} / ${c}${w >= c ? ' · done' : ''}</span></div>
-      <div class="sc"><button class="btn" data-act="tog" data-key="${key}" data-s="${n}" aria-expanded="${open}">${open ? 'Hide episodes' : 'Show episodes'}</button>
+      <div class="sc"><button class="btn" data-act="tog" data-key="${key}" data-s="${n}" aria-expanded="${open}">Episodes ${open ? '▴' : '▾'}</button>
       <button class="btn" data-act="ep1" data-key="${key}" data-s="${n}"${w >= c ? ' disabled' : ''}>+1</button>
       <button class="btn${w >= c ? ' on' : ''}" data-act="sdone" data-key="${key}" data-s="${n}">${w >= c ? '✓ Done' : 'All'}</button>
       <select id="sr-${key}-${n}" data-sr data-key="${key}" data-s="${n}" aria-label="Rate ${name}"><option value="">Rate</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(v => `<option${sr === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -396,23 +405,22 @@ function vAuth() {
   });
 }
 function vWho() {
-  const w = $('#who');
+  const w = $('#who'), n = social.incoming.length + social.recs.length;
+  document.body.classList.toggle('signed-in', !!user);
+  document.querySelectorAll('.tabbar .dot').forEach(d => { d.hidden = !n; d.textContent = n || ''; });
   if (!sb) { w.innerHTML = ''; return; }
-  const n = social.incoming.length + social.recs.length;
-  w.innerHTML = user ? `<a class="btn${n ? ' on' : ''}" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px"><span>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Profile')}</span>${n ? '<b>' + n + '</b>' : ''}</a>` : '<button class="btn pri" data-act="login">Sign in</button>';
+  w.innerHTML = user ? `<a class="btn${n ? ' on' : ''}" href="#profile" style="gap:6px"><span>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Profile')}</span>${n ? '<b>' + n + '</b>' : ''}</a>` : '<button class="btn pri" data-act="login">Sign in</button>';
 }
-async function loadMine() {
-  loaded = false; mine = {}; paintView();
-  const all = {}; let from = 0;
-  for (;;) {
-    const { data, error } = await sb.from('entries').select('media,tmdb_id,data').eq('user_id', user.id).range(from, from + 999);
-    if (error) { toast('Couldn\u2019t load your list: ' + error.message); break; }
-    data.forEach(r => { all[keyOf(r.media, r.tmdb_id)] = r.data || {}; });
-    if (data.length < 1000) { loaded = true; break; }
-    from += 1000;
-  }
-  mine = all; paint(true);
-  if (loaded) refreshAiring();
+let lastLoad = 0;
+async function loadMine(soft) {
+  const me = user && user.id; if (!me) return;
+  if (!soft) { loaded = false; mine = {}; paintView(); }
+  const r = await fetchEntries(me);
+  if (!user || user.id !== me) return;
+  if (r.error) { if (!soft) toast('Couldn\u2019t load your list: ' + r.error.message); return; }
+  if (soft) Object.keys(inflight).concat(Object.keys(dirty)).forEach(k => { if (mine[k]) r.all[k] = mine[k]; else delete r.all[k]; });
+  mine = r.all; lastLoad = Date.now();
+  if (!loaded) { loaded = true; paint(true); refreshAiring(); } else paint(true);
 }
 async function refreshAiring() {
   if (!hasTmdb) return;
@@ -542,29 +550,32 @@ function vProfile() {
   const s = statsOf(entries());
   let h = `<div class="sec"><h2>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Your profile')}</h2>
     <p class="meta">${profile ? '@' + esc(profile.username) + ' · ' : ''}${esc(user.email || '')}</p>
-    <div class="tiles"><div class="tile big"><b>${fmtTime(s.min)}</b><span>Screen time</span></div><div class="tile"><b>${s.done}</b><span>Titles completed</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes watched</span></div></div></div>`;
+    <div class="tiles"><div class="tile big"><div><span>Screen time</span><b>${fmtTime(s.min)}</b></div></div><div class="tile"><b>${s.done}</b><span>Completed</span></div><div class="tile"><b>${s.films}</b><span>Films</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes</span></div></div></div>`;
   if (!social.ready) h += '<p class="empty">Loading your profile…</p>';
   else if (!social.ok) h += '<div class="sec"><h2>Friends</h2><p class="empty">Friends need one more setup step in Supabase: run the friends SQL script, then reload this page.</p></div>';
   else {
-    h += `<div class="sec"><h2>${profile ? 'Your name' : 'Choose a username'}</h2>
+    const nameForm = `<div class="sec"><h2>${profile ? 'Edit your name' : 'Choose a username'}</h2>
       <form class="form" id="profform" novalidate>
         <label>Username <span class="fine" style="margin:0;font-weight:400">3 to 20 lowercase letters, numbers or _. Friends use it to find you.</span><input id="pf-user" maxlength="20" autocomplete="off" autocapitalize="none" value="${esc(profile ? profile.username : '')}"></label>
         <label>Display name<input id="pf-name" maxlength="40" autocomplete="off" value="${esc(profile ? profile.display_name : '')}"></label>
         <div class="acts" style="margin:0"><button class="btn pri" type="submit">${profile ? 'Save' : 'Create profile'}</button></div>
       </form></div>`;
-    if (profile) {
-      h += `<div class="sec"><h2>Friends <small>${social.friends.length || ''}</small></h2>
+    if (!profile) h += nameForm;
+    else {
+      let fr = '';
+      fr += `<div class="sec"><h2>Friends <small>${social.friends.length || ''}</small></h2>
         <form class="form" id="friendform" novalidate style="margin-bottom:12px"><label>Add a friend by username<input id="fr-user" maxlength="20" autocomplete="off" autocapitalize="none" placeholder="their_username"></label>
         <div class="acts" style="margin:0"><button class="btn pri" type="submit">Send request</button></div></form>`;
-      if (social.incoming.length) h += '<div class="ulist" style="margin-bottom:10px">' + social.incoming.map(id => `<div class="urow"><span></span><div class="info"><b>${esc(nameOf(id))}</b><span class="nt">wants to be friends</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="fraccept" data-id="${id}">Accept</button><button class="btn" data-act="frremove" data-id="${id}">Decline</button></span></div>`).join('') + '</div>';
-      if (social.friends.length) h += '<div class="ulist">' + social.friends.map(id => { const st = statsOf(listOf(frEntries[id]));
-        return `<div class="urow"><span></span><div class="info" data-act="friend" data-id="${id}"><b>${esc(nameOf(id))}</b><span class="nt">${st.done} completed · ${fmtTime(st.min)} watched</span></div><button class="btn" data-act="friend" data-id="${id}">View list</button></div>`; }).join('') + '</div>';
-      else if (!social.incoming.length) h += '<p class="empty">No friends yet. Ask your friend for his username and send a request. Friends can see each other\u2019s lists and ratings.</p>';
-      if (social.outgoing.length) h += '<p class="meta">Waiting for: ' + social.outgoing.map(id => `${esc(nameOf(id))} <button class="btn" data-act="frremove" data-id="${id}" style="min-height:30px;padding:2px 8px">Cancel</button>`).join(' ') + '</p>';
-      h += '</div>';
-      h += `<div class="sec"><h2>Recommended to you <small>${social.recs.length || ''}</small></h2>${social.recs.length ? '<div class="ulist">' + social.recs.map(r => { const key = keyOf(r.media, r.tmdb_id), o = { t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' };
+      if (social.incoming.length) fr += '<div class="ulist" style="margin-bottom:10px">' + social.incoming.map(id => `<div class="urow"><span class="av" aria-hidden="true">${esc(nameOf(id).replace(/^@/, '').slice(0, 1).toUpperCase())}</span><div class="info"><b>${esc(nameOf(id))}</b><span class="nt">wants to be friends</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="fraccept" data-id="${id}">Accept</button><button class="btn" data-act="frremove" data-id="${id}">Decline</button></span></div>`).join('') + '</div>';
+      if (social.friends.length) fr += '<div class="ulist">' + social.friends.map(id => { const st = statsOf(listOf(frEntries[id]));
+        return `<div class="urow"><span class="av" aria-hidden="true">${esc(nameOf(id).replace(/^@/, '').slice(0, 1).toUpperCase())}</span><div class="info" data-act="friend" data-id="${id}"><b>${esc(nameOf(id))}</b><span class="nt">${st.done} completed · ${fmtTime(st.min)} watched</span></div><button class="btn" data-act="friend" data-id="${id}">View list</button></div>`; }).join('') + '</div>';
+      else if (!social.incoming.length) fr += '<p class="empty">No friends yet. Ask your friend for his username and send a request. Friends can see each other\u2019s lists and ratings.</p>';
+      if (social.outgoing.length) fr += '<p class="meta">Waiting for: ' + social.outgoing.map(id => `${esc(nameOf(id))} <button class="btn" data-act="frremove" data-id="${id}" style="min-height:30px;padding:2px 8px">Cancel</button>`).join(' ') + '</p>';
+      fr += '</div>';
+      const rc = `<div class="sec"><h2>Recommended to you <small>${social.recs.length || ''}</small></h2>${social.recs.length ? '<div class="ulist">' + social.recs.map(r => { const key = keyOf(r.media, r.tmdb_id), o = { t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' };
         return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">From ${esc(nameOf(r.from_user))}${r.note ? ': ' + esc(r.note) : ''}</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="recadd" data-key="${key}" data-id="${r.id}">Add</button><button class="btn" data-act="recdel" data-id="${r.id}">Dismiss</button></span></div>`; }).join('') + '</div>'
         : '<p class="empty">Nothing yet. When a friend recommends a title, it shows up here.</p>'}</div>`;
+      h += (social.recs.length ? rc : '') + fr + (social.recs.length ? '' : rc) + nameForm;
     }
   }
   h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
@@ -588,8 +599,8 @@ function vFriend() {
   const chip = (v, t) => `<button class="chip${ffilt.st === v ? ' on' : ''}" data-act="ffilt" data-k="${v}">${t}</button>`;
   el.innerHTML = `<div class="acts" style="margin-top:0"><a class="btn" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center">‹ Profile</a></div>
     <div class="sec"><h2>${esc(nameOf(friendId))}</h2>
-    <div class="tiles"><div class="tile big"><b>${fmtTime(s.min)}</b><span>Screen time</span></div><div class="tile"><b>${s.done}</b><span>Titles completed</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes watched</span></div>
-    <div class="tile"><b>${s.films}</b><span>Films watched</span></div><div class="tile"><b>${s.avg ? fmtR(s.avg) : '–'}</b><span>Average rating</span></div><div class="tile"><b>${both}</b><span>You both completed</span></div></div></div>
+    <div class="tiles"><div class="tile big"><div><span>Screen time</span><b>${fmtTime(s.min)}</b></div></div><div class="tile"><b>${s.done}</b><span>Completed</span></div><div class="tile"><b>${s.films}</b><span>Films</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes</span></div>
+    <div class="tile"><b>${s.avg ? fmtR(s.avg) : '–'}</b><span>Avg rating</span></div><div class="tile"><b>${both}</b><span>Both completed</span></div></div></div>
     <div class="sec"><div class="chips" style="margin-bottom:12px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
     ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : '<p class="empty">Nothing here yet.</p>'}</div>
     <div class="acts"><button class="btn" data-act="frremove" data-id="${friendId}">Remove friend</button></div>`;
@@ -704,15 +715,18 @@ function paintView() {
 function paint(soft) {
   vWho();
   document.querySelectorAll('[data-view]').forEach(v => v.hidden = v.dataset.view !== view);
-  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (view === 'import' ? 'list' : view)));
+  const tab = view === 'import' || view === 'friend' ? 'profile' : view;
+  document.querySelectorAll('a[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   paintView();
   if (cur && !authMode) vSheet(soft);
 }
 function route() {
-  const h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming', 'import', 'profile', 'friend'].includes(h) ? h : 'home';
+  const prev = view, h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming', 'import', 'profile', 'friend'].includes(h) ? h : 'home';
   if (view === 'discover' && !disc.items.length) loadDiscover(true);
   if (view === 'upcoming') loadUpcoming();
+  if (view !== prev && !$('#scrim').hidden) closeSheet();
   paint();
+  if (view !== prev) scrollTo(0, 0);
 }
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
 function closeSheet() { cur = null; authMode = null; recOpen = false; openS.clear(); $('#scrim').hidden = true; }
@@ -755,6 +769,7 @@ document.addEventListener('click', ev => {
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
   else if (act === 'recadd') { const k = b.dataset.key; (mine[k] ? Promise.resolve() : mutate(k, e => { e.f = 1; })).then(() => socialAct('recadd', b)); }
   else if (['fraccept', 'frremove', 'recdel', 'recsend'].includes(act)) socialAct(act, b);
+  else if (act === 'goto') { lf.k = 'all'; lf.st = b.dataset.st || 'all'; lf.sort = b.dataset.sort || 'recent'; $('#l-status').value = lf.st; $('#l-sort').value = lf.sort; }
   else if (act === 'impfind') importFind();
   else if (act === 'impgo') importGo();
   else if (act === 'goadd') { location.hash = 'discover'; setTimeout(() => $('#q').focus(), 50); }
@@ -790,9 +805,51 @@ function setupNotice() {
   const el = $('#v-setup'); el.hidden = false;
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
+/* ---------- app-like behaviour ---------- */
+$('#q').addEventListener('keydown', ev => { if (ev.key === 'Enter') ev.target.blur(); });
+document.addEventListener('click', ev => { const a = ev.target.closest('a[data-tab]'); if (a && a.dataset.tab === view) scrollTo({ top: 0, behavior: 'smooth' }); });
+if (history.state && history.state.sheet) history.replaceState(null, '');
+new MutationObserver(() => { // lock the page behind an open sheet, and let the back gesture close it
+  const open = !$('#scrim').hidden;
+  document.documentElement.classList.toggle('lock', open);
+  if (open) { if (!(history.state && history.state.sheet)) history.pushState({ sheet: true }, ''); }
+  else if (history.state && history.state.sheet) history.back();
+}).observe($('#scrim'), { attributes: true, attributeFilter: ['hidden'] });
+addEventListener('popstate', () => { if (!$('#scrim').hidden) closeSheet(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && user && loaded && Date.now() - lastLoad > 120000) { loadMine(true); loadSocial(); } });
+(function () { // pull the sheet down to close it
+  const sheet = $('#sheet'); let y0 = null, x0 = 0, dy = 0, drag = false;
+  sheet.addEventListener('touchstart', ev => {
+    y0 = null; drag = false; dy = 0;
+    if (ev.touches.length !== 1 || sheet.scrollTop > 0 || ev.target.closest('input,select,textarea')) return;
+    y0 = ev.touches[0].clientY; x0 = ev.touches[0].clientX;
+  }, { passive: true });
+  sheet.addEventListener('touchmove', ev => {
+    if (y0 === null) return;
+    const d = ev.touches[0].clientY - y0, dx = Math.abs(ev.touches[0].clientX - x0);
+    if (!drag) { if (d > 8 && d > dx * 1.5 && sheet.scrollTop <= 0) drag = true; else if (d < -6 || dx > 14) { y0 = null; return; } else return; }
+    dy = Math.max(0, d); if (ev.cancelable) ev.preventDefault();
+    sheet.style.transition = 'none'; sheet.style.transform = 'translateY(' + dy + 'px)';
+  }, { passive: false });
+  const end = () => {
+    if (drag) {
+      sheet.style.transition = 'transform .18s ease-out';
+      if (dy > 110) { sheet.style.transform = 'translateY(100%)'; setTimeout(() => { closeSheet(); sheet.style.transform = ''; sheet.style.transition = ''; }, 170); }
+      else { sheet.style.transform = ''; setTimeout(() => { sheet.style.transition = ''; }, 200); }
+    }
+    y0 = null; drag = false; dy = 0;
+  };
+  sheet.addEventListener('touchend', end); sheet.addEventListener('touchcancel', end);
+})();
+
 /* An older saved copy of the page may lack newer sections: add them, and fetch the fresh page once. */
 ['profile', 'friend'].forEach(v => { if (!$('#v-' + v)) { const sec = document.createElement('section'); sec.id = 'v-' + v; sec.dataset.view = v; sec.hidden = true; $('main').appendChild(sec); } });
-if (!$('#v-import') && !/[?&]v=/.test(location.search)) location.replace(location.pathname + '?v=' + Date.now() + location.hash);
+(function () {
+  const BUILD = 5, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
+  if (page >= BUILD) return;
+  try { if (sessionStorage.getItem('wl-reload') === String(BUILD)) return; sessionStorage.setItem('wl-reload', String(BUILD)); } catch (err) { if (/[?&]v=/.test(location.search)) return; }
+  location.replace(location.pathname + '?v=' + Date.now() + location.hash);
+})();
 setupNotice();
 route();
 if (sb) {
