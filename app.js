@@ -736,7 +736,7 @@ function vSheet(soft) {
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
   const epsAll = ser ? (totalEps(m) || m.s.reduce((a, x2) => a + x2.c, 0)) : 0;
-  const len = ser ? (epsAll ? (outSeasons(m).length > 1 ? outSeasons(m).length + ' seasons, ' : '') + epsAll + ' episodes' : '') : (m.min ? fmtTime(m.min) : '');
+  const len = ser ? (epsAll ? (outSeasons(m).length > 1 ? outSeasons(m).length + ' seasons, ' : '') + epsAll + (epsAll === 1 ? ' episode' : ' episodes') : '') : (m.min ? fmtTime(m.min) : '');
   const cs = ser && outSeasons(m).length ? comingSeason(m) : null;   // a first season that has not started is already covered by the "Out" date
   h += `<div class="meta">${esc([m.y || '', len].filter(Boolean).join(' · '))}<span class="rs" data-sr="${key}">${scoreLine(key)}</span></div>
     <div class="pills"><span class="pill ${m.k}">${KIND[m.k]}</span>${(m.g || []).map(g => `<span class="pill muted">${esc(g)}</span>`).join('')}
