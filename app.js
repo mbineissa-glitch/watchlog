@@ -344,6 +344,7 @@ function uRow(key, o, when, note) {
   return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><span class="when">${esc(when)}</span><b>${esc(o.t)}</b><span class="pill ${o.k}">${KIND[o.k]}</span> <span class="nt">${esc(note || '')}</span></div>`
     + `<button class="btn${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!(e && e.f)}">${e && e.f ? 'Flagged' : 'Flag'}</button></div>`;
 }
+const upOpen = {};
 function vUpcoming() {
   const t = today(), yours = [];
   for (const { key, e, m } of entries()) {
@@ -352,11 +353,13 @@ function vUpcoming() {
     else if (e.f && !m.date) yours.push({ d: '9999', h: uRow(key, m, 'No date yet', 'Flagged, waiting for an announcement') });
   }
   yours.sort((a, b) => a.d.localeCompare(b.d));
-  const sec = (title, l) => `<div class="sec"><h2>${title}</h2>${l.length ? '<div class="ulist">' + l.map(o => uRow(keyOf(o.media, o.id), o, fmtDate(o.date), '')).join('') + '</div>'
+  const cut = (k, arr) => upOpen[k] ? arr : arr.slice(0, 10);   // the ten soonest, until "View all" is tapped
+  const more = (k, n) => n > 10 ? `<div class="more-row" style="margin-top:10px"><button class="btn" data-act="upall" data-k="${k}" aria-expanded="${!!upOpen[k]}">${upOpen[k] ? 'Show fewer' : 'View all ' + n}</button></div>` : '';
+  const sec = (title, l, k) => `<div class="sec" id="up-${k}"><h2>${title} <small>${l.length > 10 ? (upOpen[k] ? l.length : '10 of ' + l.length) : ''}</small></h2>${l.length ? '<div class="ulist">' + cut(k, l).map(o => uRow(keyOf(o.media, o.id), o, fmtDate(o.date), '')).join('') + '</div>' + more(k, l.length)
     : `<p class="empty">${up.loaded && hasTmdb ? 'Nothing dated right now.' : 'Loading…'}</p>`}</div>`;
-  put($('#v-upcoming'), `<div class="sec"><h2>From your list <small>new episodes and flagged releases</small></h2>${yours.length ? '<div class="ulist">' + yours.map(x => x.h).join('') + '</div>'
+  put($('#v-upcoming'), `<div class="sec" id="up-yours"><h2>From your list <small>new episodes and flagged releases</small></h2>${yours.length ? '<div class="ulist">' + cut('yours', yours).map(x => x.h).join('') + '</div>' + more('yours', yours.length)
     : '<p class="empty">Flag an unreleased title, or track a show that is still airing, and its next date appears here. To follow something with no date yet, find it with search in Discover and flag it.</p>'}</div>`
-    + sec('Films', up.film) + sec('Shows', up.show) + sec('Anime', up.anime));
+    + sec('Films', up.film, 'film') + sec('Shows', up.show, 'show') + sec('Anime', up.anime, 'anime'));
 }
 
 /* ---------- title sheet ---------- */
@@ -849,6 +852,7 @@ document.addEventListener('click', ev => {
   });
   else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
+  else if (act === 'upall') { const k = b.dataset.k; upOpen[k] = !upOpen[k]; vUpcoming(); if (!upOpen[k]) { const el = document.getElementById('up-' + k); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); } }
   else if (act === 'ffresh') { ffilt.fresh = !ffilt.fresh; vFriend(); }
   else if (act === 'rectog') { recOpen = !recOpen; vSheet(); }
   else if (act === 'editname') { editName = !editName; vProfile(); }
