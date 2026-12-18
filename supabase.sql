@@ -13,3 +13,7 @@ create policy "own rows" on public.entries
   for all to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- Let signed-in users reach the table through the API (row-level security above still limits each person to their own rows).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.entries to authenticated;
