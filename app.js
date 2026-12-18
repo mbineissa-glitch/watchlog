@@ -218,11 +218,96 @@ function card(key, o, add) {
   }
   const btns = cardBtns(key, o, add);
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o)}`
-    + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div>${btns}</article>`;
+    + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div>${o.why ? `<div class="why">Like ${esc(o.why)}</div>` : ''}${btns}</article>`;
 }
 function rcard(key, m, rank, r) {
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(m.t)}, rated ${fmtR(r)}"><div class="poster k-${m.k}" style="--h:${hue(m.t)}">`
     + (m.p ? `<img src="${IMG}w342${esc(m.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(m.t)}</span>`) + `<b class="rk">${rank}</b><span class="rt">★ ${fmtR(r)}</span></div><div class="ct">${esc(m.t)}</div></article>`;
+}
+
+/* ---------- for you: titles similar to the ones you finished, weighted by the genres you watch most ---------- */
+const FY = 'wl-foryou-v1', fyOpen = {};
+const fy = { status: 'idle', sig: '', at: 0, picks: { film: [], show: [], anime: [] } };
+let genreNames = null;
+const hash = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0; return h.toString(36); };
+async function loadGenres() {
+  if (genreNames) return genreNames;
+  const [a, b] = await Promise.all([tm('/genre/movie/list'), tm('/genre/tv/list')]), names = { movie: {}, tv: {} };
+  (a.genres || []).forEach(g => { names.movie[g.id] = g.name; }); (b.genres || []).forEach(g => { names.tv[g.id] = g.name; });
+  return (genreNames = names);
+}
+function fySeeds() {   // up to 20 finished titles of each kind, most recent first
+  const done = entries().filter(x => stateOf(x.e, x.m) === 'done'), out = [];
+  ['film', 'show', 'anime'].forEach(k => out.push(...done.filter(x => x.m.k === k).sort((a, b) => (b.e.u || 0) - (a.e.u || 0)).slice(0, 20)));
+  return out;
+}
+function fyAdopt(picks) {
+  ['film', 'show', 'anime'].forEach(k => (picks[k] || []).forEach(o => { const key = keyOf(o.media, o.id); if (!lite[key]) lite[key] = o; }));
+  fy.picks = { film: picks.film || [], show: picks.show || [], anime: picks.anime || [] };
+}
+const fyList = k => fy.picks[k].filter(o => !mine[keyOf(o.media, o.id)]);   // hide anything that has since joined your list
+function fyReset() { fy.status = 'idle'; fy.sig = ''; fy.at = 0; fy.picks = { film: [], show: [], anime: [] }; try { localStorage.removeItem(FY); } catch (err) { /* ignore */ } }
+function repaintFy() { if (view === 'home') vHome(); else if (view === 'discover' && disc.k === 'foryou' && !disc.q.trim()) vDiscover(); }
+if (cached) { try { const c = JSON.parse(localStorage.getItem(FY) || 'null'); if (c && c.uid === cachedUid && c.picks) { fyAdopt(c.picks); fy.sig = c.sig; fy.at = c.at; fy.status = 'ready'; } } catch (err) { /* no saved picks */ } }
+async function loadForYou(force) {
+  if (!user || !loaded || !hasTmdb || fy.status === 'loading') return;
+  const seeds = fySeeds(), me = user.id;
+  if (seeds.length < 3) { fy.status = 'few'; repaintFy(); return; }
+  const sig = hash(seeds.map(x => x.key).sort().join(','));
+  const fresh = (s2, at) => s2 === sig ? Date.now() - at < 3 * DAY : Date.now() - at < 6 * 36e5;   // same history: keep 3 days; changed: at most every 6 hours
+  if (!force) {
+    if (fy.status === 'ready' && fresh(fy.sig, fy.at)) return;
+    try { const c = JSON.parse(localStorage.getItem(FY) || 'null'); if (c && c.uid === me && c.picks && fresh(c.sig, c.at)) { fyAdopt(c.picks); fy.sig = c.sig; fy.at = c.at; fy.status = 'ready'; repaintFy(); return; } } catch (err) { /* rebuild */ }
+  }
+  const had = fy.status === 'ready';
+  if (!had) { fy.status = 'loading'; repaintFy(); }
+  try {
+    const names = await loadGenres(), time = {}; let tmax = 1;
+    entries().forEach(({ e, m }) => { const x = minutes(e, m); (m.g || []).forEach(g => { time[g] = (time[g] || 0) + x; if (time[g] > tmax) tmax = time[g]; }); });
+    const cand = {}; let i = 0, ok = 0;
+    const work = async () => {
+      while (i < seeds.length) {
+        const sd = seeds[i++], [media, id] = split(sd.key); let d;
+        try { d = await tm('/' + media + '/' + id + '/recommendations'); ok++; } catch (err) { continue; }
+        (d.results || []).forEach((r, rank) => {
+          const key = keyOf(media, r.id), date = r.release_date || r.first_air_date || '', kind = kindOf(media, r.genre_ids, r.original_language);
+          if (!r.poster_path || !date || date > today() || (r.vote_count || 0) < (kind === 'anime' ? 30 : 80)) return;
+          const cd = cand[key] || (cand[key] = { o: { media, id: r.id, t: r.title || r.name || 'Untitled', p: r.poster_path, date, y: Number(date.slice(0, 4)) || 0, k: kind, vote: r.vote_average || 0 },
+            base: 0, best: 0, why: '', g: (r.genre_ids || []).map(g => names[media][g]).filter(Boolean) });
+          const w = 1 - rank / 25; cd.base += w; if (w > cd.best) { cd.best = w; cd.why = sd.m.t; }
+        });
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, work));
+    if (!user || user.id !== me) return;
+    if (!ok) throw new Error('no answers');
+    const picks = { film: [], show: [], anime: [] };
+    Object.entries(cand).forEach(([key, cd]) => {
+      if (mine[key]) return;
+      const aff = cd.g.length ? cd.g.reduce((a, g) => a + (time[g] || 0) / tmax, 0) / cd.g.length : 0, q = Math.max(0, Math.min(1, (cd.o.vote - 5) / 4));
+      picks[cd.o.k].push(Object.assign({ why: cd.why, rank: cd.base * (1 + aff) * (0.5 + q) }, cd.o));
+    });
+    ['film', 'show', 'anime'].forEach(k => { picks[k].sort((a, b) => b.rank - a.rank); picks[k] = picks[k].slice(0, 30).map(o => { delete o.rank; return o; }); });
+    fyAdopt(picks); fy.sig = sig; fy.at = Date.now(); fy.status = 'ready';
+    try { localStorage.setItem(FY, JSON.stringify({ uid: me, sig, at: fy.at, picks })); } catch (err) { /* storage full or blocked */ }
+  } catch (err) { if (!had) fy.status = 'error'; }
+  repaintFy();
+}
+function fyHTML() {
+  const span = h => `<div style="grid-column:1/-1">${h}</div>`;
+  if (isOut()) return span('<p class="empty">Sign in and finish a few titles, and picks based on what you watched appear here.</p>');
+  if (fy.status === 'few') return span('<p class="empty">Finish at least three titles and your picks appear here.</p>');
+  if (fy.status === 'error') return span('<p class="empty">Couldn\u2019t build your picks.</p><div class="acts"><button class="btn" data-act="fyrefresh">Try again</button></div>');
+  if (fy.status !== 'ready') return span('<p class="empty sk">Finding titles like the ones you finished…</p>');
+  let h = '';
+  [['film', 'Films'], ['show', 'Shows'], ['anime', 'Anime']].forEach(([k, name]) => {
+    const l = fyList(k); if (!l.length) return;
+    h += `<div class="h2" style="grid-column:1/-1;margin:${h ? '10px' : '0'} 0 -4px"><h2>${name} for you</h2><small>${l.length}</small></div>`
+      + (fyOpen[k] ? l : l.slice(0, 9)).map(o => card(keyOf(o.media, o.id), o, true)).join('')
+      + (l.length > 9 ? span(`<div class="more-row" style="margin-top:0"><button class="btn" data-act="fyall" data-k="${k}" aria-expanded="${!!fyOpen[k]}">${fyOpen[k] ? 'Show fewer' : 'View all ' + l.length}</button></div>`) : '');
+  });
+  if (!h) return span('<p class="empty">No picks right now. Finish or rate more titles, then refresh.</p><div class="acts"><button class="btn" data-act="fyrefresh">Refresh picks</button></div>');
+  return h + span('<p class="fine" style="margin:6px 0 0">Based on titles you finished and the genres you watch most. Anything already in your list is left out.</p><div class="acts"><button class="btn" data-act="fyrefresh">Refresh picks</button></div>');
 }
 
 /* ---------- views ---------- */
@@ -250,6 +335,8 @@ function vHome() {
   const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none');
   const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
   const hrs = Math.floor(min / 60);
+  const fyHome = [];
+  if (fy.status === 'ready') { const ls = ['film', 'show', 'anime'].map(fyList); for (let n = 0; n < 4; n++) ls.forEach(l => { if (l[n]) fyHome.push(l[n]); }); }
   const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;
   const keep = {}; el.querySelectorAll('.rail[id]').forEach(r => { keep[r.id] = r.scrollLeft; });
   const html = `<div class="sec"><div class="tiles">
@@ -266,6 +353,7 @@ function vHome() {
     return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}</b><span>${n ? 'Next ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + n.i + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
       + `<button class="btn" data-act="next" data-key="${key}" aria-label="Log one more episode of ${esc(m.t)}">+1 ep</button></div>`;
   }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}</div>
+  ${fyHome.length ? `<div class="sec"><h2>For you<a class="more" href="#discover" data-act="gofy">See all</a></h2><div class="rail" id="rail-foryou">${fyHome.map(o => card(keyOf(o.media, o.id), o)).join('')}</div></div>` : ''}
   <div class="sec"><h2>Your top rated${top.length ? go('all', 'rate') : ''}</h2>${top.length ? '<div class="rail" id="rail-top">' + top.map((x, i) => rcard(x.key, x.m, i + 1, rating(x.e, x.m))).join('') + '</div>'
     : '<p class="empty">Rate a film, or a season of a series, and your best ten line up here.</p>'}</div>
   <div class="sec"><h2>Flagged to watch <small>${flagged.length || ''}</small>${flagged.length ? go('flag', 'recent') : ''}</h2>${flagged.length ? '<div class="rail" id="rail-flag">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
@@ -293,6 +381,7 @@ function listReq(page) {
 }
 async function loadDiscover(reset) {
   if (!hasTmdb) return;
+  if (disc.k === 'foryou' && !disc.q.trim()) { disc.token++; disc.items = []; disc.page = 0; disc.pages = 1; disc.busy = false; vDiscover(); loadForYou(); return; }
   if (reset) { disc.page = 0; disc.pages = 1; disc.items = []; disc.token++; }
   else if (disc.busy || disc.page >= disc.pages) return;
   const token = disc.token; disc.busy = true; vDiscover();
@@ -312,6 +401,7 @@ function vDiscover() {
   document.querySelectorAll('[data-act="dk"]').forEach(c => c.classList.toggle('on', c.dataset.k === disc.k && !disc.q.trim()));
   $('#d-sort').disabled = !!disc.q.trim();
   const g = $('#d-grid');
+  if (disc.k === 'foryou' && !disc.q.trim()) { $('#d-sort').disabled = true; $('#d-more').hidden = true; put(g, fyHTML()); return; }
   if (!disc.items.length) put(g, `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`);
   else put(g, disc.items.map(o => card(keyOf(o.media, o.id), o, true)).join(''));
   const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
@@ -501,7 +591,7 @@ async function loadMine(soft) {
   const first = !loaded;
   mine = r.all; lastLoad = Date.now(); loaded = true; cached = false; loadFailed = false;
   writeCache(); paint(true); settle();
-  if (first) refreshAiring();
+  if (first) { refreshAiring(); setTimeout(() => loadForYou(), 1500); }
 }
 async function refreshAiring() {
   if (!hasTmdb) return;
@@ -852,6 +942,9 @@ document.addEventListener('click', ev => {
   });
   else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
+  else if (act === 'gofy') { disc.k = 'foryou'; disc.q = ''; $('#q').value = ''; disc.items = []; if (view === 'discover') loadDiscover(true); }
+  else if (act === 'fyall') { fyOpen[b.dataset.k] = !fyOpen[b.dataset.k]; vDiscover(); }
+  else if (act === 'fyrefresh') { toast('Refreshing your picks…'); loadForYou(true); }
   else if (act === 'upall') { const k = b.dataset.k; upOpen[k] = !upOpen[k]; vUpcoming(); if (!upOpen[k]) { const el = document.getElementById('up-' + k); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); } }
   else if (act === 'ffresh') { ffilt.fresh = !ffilt.fresh; vFriend(); }
   else if (act === 'rectog') { recOpen = !recOpen; vSheet(); }
@@ -895,6 +988,8 @@ function setupNotice() {
   const el = $('#v-setup'); el.hidden = false;
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
+{ const chips = document.querySelector('#v-discover .chips'); if (chips && !chips.querySelector('[data-k="foryou"]')) chips.insertAdjacentHTML('afterbegin', '<button class="chip" data-act="dk" data-k="foryou">For you</button>'); }
+
 /* ---------- app-like behaviour ---------- */
 $('#q').addEventListener('keydown', ev => { if (ev.key === 'Enter') ev.target.blur(); });
 document.addEventListener('click', ev => { const a = ev.target.closest('a[data-tab]'); if (a && a.dataset.tab === view) scrollTo({ top: 0, behavior: 'smooth' }); });
@@ -943,7 +1038,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
 setupNotice();
 route();
 if (sb) {
-  const signedOut = () => { mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; dropCache(); Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] }); };
+  const signedOut = () => { fyReset(); mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; dropCache(); Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] }); };
   sb.auth.onAuthStateChange((event, session) => {
     const u = session ? session.user : null, first = !authReady;
     authReady = true;
