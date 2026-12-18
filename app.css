@@ -17,6 +17,7 @@ h1,h2,h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.02e
 nav,.btn,.chip,.poster,.tile,h1,h2,.tabbar{-webkit-user-select:none;user-select:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:15}
 header.top{padding:calc(16px + env(safe-area-inset-top)) 0 10px}
 .brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .brand h1{font-size:44px;font-weight:800;line-height:.9}

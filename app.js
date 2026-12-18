@@ -200,6 +200,14 @@ function poster(key, o, sm) {
     + `<button class="fl${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-label="${e && e.f ? 'Remove flag from' : 'Flag'} ${esc(o.t)}" aria-pressed="${!!(e && e.f)}">⚑</button>`
     + (done ? '<span class="dn">Done</span>' : '') + '</div>';
 }
+function cardBtns(key, o, mode) {   // the "+ Add" and "Watched" buttons under a poster, always about MY list
+  if (!mode) return '';
+  const e = mine[key], m = metaOf(key), p = e && m ? prog(e, m) : 0;
+  const lab = (long, short) => `<span class="tl">${long}</span><span class="ts">${short}</span>`;
+  const watchBtn = `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}"${o.date && o.date > today() ? ' disabled' : ''} aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? lab('✓ Watched', '✓ Seen') : lab('Watched', 'Seen')}</button>`;
+  return mode === 'w' ? `<div class="cbtn one">${watchBtn}</div>`
+    : `<div class="cbtn"><button class="btn${e ? ' on' : ''}" data-act="add" data-key="${key}" aria-label="${e ? 'Open' : 'Add'} ${esc(o.t)}">${e ? lab('✓ In list', 'Added') : '+ Add'}</button>${watchBtn}</div>`;
+}
 function card(key, o, add) {
   const e = mine[key], m = metaOf(key);
   let p = 0, sub = o.date && o.date > today() ? 'Out ' + fmtDate(o.date) : (o.y || '');
@@ -208,10 +216,7 @@ function card(key, o, add) {
     if (isSeries(m) && p > 0 && p < 1) sub = seen(e, m) + ' / ' + totalEps(m) + ' eps';
     else if (r) sub = (o.y || '') + ' · ★ ' + fmtR(r);
   }
-  const lab = (long, short) => `<span class="tl">${long}</span><span class="ts">${short}</span>`;
-  const watchBtn = `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}"${o.date && o.date > today() ? ' disabled' : ''} aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? lab('✓ Watched', '✓ Seen') : lab('Watched', 'Seen')}</button>`;
-  const btns = !add ? '' : add === 'w' ? `<div class="cbtn one">${watchBtn}</div>`
-    : `<div class="cbtn"><button class="btn${e ? ' on' : ''}" data-act="add" data-key="${key}" aria-label="${e ? 'Open' : 'Add'} ${esc(o.t)}">${e ? lab('✓ In list', 'Added') : '+ Add'}</button>${watchBtn}</div>`;
+  const btns = cardBtns(key, o, add);
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o)}`
     + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div>${btns}</article>`;
 }
@@ -576,7 +581,8 @@ async function importGo() {
 let editName = false, profile = null, friendId = null, recOpen = false, socialMsg = '';
 const social = { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] };
 let frEntries = {}; // friend id -> { key -> entry }
-const ffilt = { st: 'all' };
+const ffilt = { st: 'all', fresh: false };
+const unseenByMe = key => { const e = mine[key]; return !e || !e.m || stateOf(e, e.m) === 'none'; };   // not in my list, or only flagged
 const nameOf = id => { const p = social.names[id]; return p ? (p.display_name || '@' + p.username) : 'Someone'; };
 async function fetchEntries(uid) {
   const all = {}; let from = 0;
@@ -662,21 +668,24 @@ function fcard(key, e, m) {
   if (!lite[key]) { const [media, id] = split(key); lite[key] = { media, id, t: m.t, p: m.p || '', k: m.k, y: m.y, date: m.date || '' }; }
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(m.t)}"><div class="poster k-${m.k}" style="--h:${hue(m.t)}">`
     + (m.p ? `<img src="${IMG}w342${esc(m.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(m.t)}</span>`) + `<i class="kb">${KIND[m.k] || 'Film'}</i>${s === 'done' ? '<span class="dn">Done</span>' : ''}</div>`
-    + `<div class="bar ${m.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(m.t)}</div><div class="cm">${esc(sub)}</div>${mine[key] ? '<div class="cm">In your list too</div>' : ''}</article>`;
+    + `<div class="bar ${m.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(m.t)}</div><div class="cm">${esc(sub)}</div>${cardBtns(key, { t: m.t, date: m.date || '' }, true)}</article>`;
 }
 function vFriend() {
   const el = $('#v-friend');
   if (!user || !friendId || !social.friends.includes(friendId)) { el.innerHTML = '<p class="empty">Open a friend from your profile to see their list.</p><div class="acts"><a class="btn" href="#profile" style="text-decoration:none">Back to profile</a></div>'; return; }
   const list = listOf(frEntries[friendId]), s = statsOf(list), both = list.filter(x => mine[x.key] && mine[x.key].m && stateOf(x.e, x.m) === 'done' && stateOf(mine[x.key], mine[x.key].m) === 'done').length;
   let l = list.filter(({ e, m }) => ffilt.st === 'all' || (ffilt.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === ffilt.st));
+  const freshN = l.filter(x => unseenByMe(x.key)).length;
+  if (ffilt.fresh) l = l.filter(x => unseenByMe(x.key));
   l.sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
   const chip = (v, t) => `<button class="chip${ffilt.st === v ? ' on' : ''}" data-act="ffilt" data-k="${v}">${t}</button>`;
   el.innerHTML = `<div class="acts" style="margin-top:0"><a class="btn" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center">‹ Profile</a></div>
     <div class="sec"><h2>${esc(nameOf(friendId))}</h2>
     <div class="tiles"><div class="tile big"><div><span>Screen time</span><b>${fmtTime(s.min)}</b></div></div><div class="tile"><b>${s.done}</b><span>Completed</span></div><div class="tile"><b>${s.films}</b><span>Films</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes</span></div>
     <div class="tile"><b>${s.avg ? fmtR(s.avg) : '–'}</b><span>Avg rating</span></div><div class="tile"><b>${both}</b><span>Both completed</span></div></div></div>
-    <div class="sec"><div class="chips" style="margin-bottom:12px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
-    ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : '<p class="empty">Nothing here yet.</p>'}</div>
+    <div class="sec"><div class="chips" style="margin-bottom:8px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
+    <div class="acts" style="margin:0 0 12px"><button class="btn${ffilt.fresh ? ' pri' : ''}" data-act="ffresh" aria-pressed="${ffilt.fresh}">${ffilt.fresh ? '✓ ' : ''}Only what I haven\u2019t seen (${freshN})</button></div>
+    ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : `<p class="empty">${ffilt.fresh ? 'Nothing new here: you have seen or started everything in this view.' : 'Nothing here yet.'}</p>`}</div>
     <div class="acts"><button class="btn" data-act="frremove" data-id="${friendId}">Remove friend</button></div>`;
 }
 function friendLines(key) {
@@ -840,6 +849,7 @@ document.addEventListener('click', ev => {
   });
   else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
+  else if (act === 'ffresh') { ffilt.fresh = !ffilt.fresh; vFriend(); }
   else if (act === 'rectog') { recOpen = !recOpen; vSheet(); }
   else if (act === 'editname') { editName = !editName; vProfile(); }
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
