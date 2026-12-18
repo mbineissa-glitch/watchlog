@@ -346,7 +346,7 @@ function cardBtns(key, o, mode) {   // the "+ Add" and "Watched" buttons under a
 }
 function card(key, o, add) {
   const e = mine[key], m = metaOf(key);
-  let p = 0, sub = o.date && o.date > today() ? 'Out ' + fmtDate(o.date) : (o.y || '');
+  let p = 0, sub = o.date && o.date > today() ? 'Out ' + fmtDate(o.date) : o.sd && o.date ? fmtDate(o.date) : (o.y || '');
   if (e && m) {
     p = prog(e, m); const r = rating(e, m);
     if (isSeries(m) && p > 0 && p < 1) sub = seen(e, m) + ' / ' + totalEps(m) + ' eps';
@@ -527,6 +527,11 @@ function listReq(page) {
   if (disc.sort === 'trending' && !anime) return ['/trending/' + media + '/week', { page }, media];
   const p = { page, include_adult: 'false' };
   if (anime) { p.with_genres = 16; p.with_original_language = 'ja'; }
+  if (disc.sort === 'new') {
+    const f = media === 'movie' ? 'primary_release_date' : 'first_air_date';
+    p.sort_by = f + '.desc'; p[f + '.lte'] = today(); p['vote_count.gte'] = anime ? (media === 'movie' ? 10 : 5) : media === 'movie' ? 40 : 15;
+    return ['/discover/' + media, p, media];
+  }
   if (disc.sort === 'popular') p.sort_by = 'vote_count.desc';
   else if (disc.sort === 'trending') p.sort_by = 'popularity.desc';
   else { p.sort_by = 'vote_average.desc'; p['vote_count.gte'] = anime ? 200 : media === 'movie' ? 3000 : 1000; }
@@ -559,7 +564,7 @@ function vDiscover() {
   const g = $('#d-grid');
   if (disc.k === 'foryou' && !disc.q.trim()) { $('#d-sort').disabled = true; $('#d-more').hidden = true; put(g, fyHTML()); return; }
   if (!disc.items.length) put(g, `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`);
-  else put(g, disc.items.map(o => card(keyOf(o.media, o.id), o, true)).join(''));
+  else put(g, disc.items.map(o => card(keyOf(o.media, o.id), disc.sort === 'new' && !disc.q.trim() ? Object.assign({ sd: 1 }, o) : o, true)).join(''));
   const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
 }
 function vList() {
@@ -1204,6 +1209,7 @@ function setupNotice() {
   const el = $('#v-setup'); el.hidden = false;
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
+{ const ds = $('#d-sort'), tr = ds && ds.querySelector('[value="trending"]'); if (tr && !ds.querySelector('[value="new"]')) tr.insertAdjacentHTML('afterend', '<option value="new">New</option>'); }
 { const chips = document.querySelector('#v-discover .chips'); if (chips && !chips.querySelector('[data-k="foryou"]')) chips.insertAdjacentHTML('afterbegin', '<button class="chip" data-act="dk" data-k="foryou">For you</button>'); }
 
 /* ---------- app-like behaviour ---------- */
