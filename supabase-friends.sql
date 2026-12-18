@@ -92,3 +92,15 @@ drop policy if exists "keepalive read" on public.keepalive;
 create policy "keepalive read" on public.keepalive for select to anon, authenticated using (true);
 grant usage on schema public to anon;
 grant select on public.keepalive to anon, authenticated;
+
+-- Tightened edit rights (run after everything above). Supabase's "grant API access to new tables automatically"
+-- gives signed-in and signed-out visitors every right on a new table, so the limits are set here explicitly.
+-- Friendships: only the status can be edited (accepting a request); who a friendship is between cannot be rewritten.
+revoke update on public.friendships from anon, authenticated;
+grant update (status) on public.friendships to authenticated;
+-- Profiles: only the username and display name can be edited.
+revoke update on public.profiles from anon, authenticated;
+grant update (username, display_name) on public.profiles to authenticated;
+-- Signed-out visitors: no access to any table, except reading the keep-alive row.
+revoke all on public.entries, public.friendships, public.profiles, public.recs, public.keepalive from anon;
+grant select on public.keepalive to anon;
