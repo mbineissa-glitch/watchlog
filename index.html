@@ -5,9 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Watchlog</title>
 <meta name="description" content="Track the films, shows and anime you watch: progress, ratings, screen time and upcoming releases.">
-<meta name="wl-build" content="6">
-<meta name="theme-color" content="#f2f0f6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#13111b" media="(prefers-color-scheme: dark)">
+<meta name="wl-build" content="7">
+<meta name="theme-color" content="#13111b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Watchlog">
@@ -17,6 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script>try{if(localStorage.getItem('wl-theme')==='light'){document.documentElement.setAttribute('data-theme','light');document.querySelector('meta[name="theme-color"]').setAttribute('content','#f2f0f6')}}catch(e){}</script>
 <script>document.write('<link rel="stylesheet" href="app.css?'+Date.now()+'">')</script>
 <noscript><link rel="stylesheet" href="app.css"></noscript>
 </head>
@@ -24,6 +24,7 @@
 <header class="top"><div class="wrap brand">
   <h1>Watch<b>log</b></h1>
   <div class="who" id="who"></div>
+  <button class="tbtn" id="theme-btn" data-act="theme" aria-label="Switch to light mode" title="Light or dark mode"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
 </div></header>
 <nav class="tabs" aria-label="Sections"><div class="wrap">
   <a href="#home" data-tab="home">Home</a>

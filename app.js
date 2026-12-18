@@ -1327,6 +1327,7 @@ document.addEventListener('click', ev => {
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
   else if (act === 'recadd' || act === 'recgot') { const k = b.dataset.key, rid = Number(b.dataset.id), fresh = !mine[k];   // the recommendation stays in the thread; my list entry remembers I dealt with it
     mutate(k, e => { if (fresh) e.f = 1; e.rk = [...new Set([...(Array.isArray(e.rk) ? e.rk : []), rid])]; }).then(() => { if (fresh && mine[k]) toast('Added to your list, flagged to watch.'); }); }
+  else if (act === 'theme') { const t = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light'; try { localStorage.setItem(THEME, t); } catch (err) { /* blocked */ } applyTheme(t); }
   else if (act === 'lfilt') { const f = b.closest('.filters'), on = f.classList.toggle('open'); b.setAttribute('aria-expanded', on); }
   else if (act === 'lren') { lf.ren = true; lf.del = false; vList(); const i = $('#l-ren'); if (i) { i.focus(); i.select(); } }
   else if (act === 'lrensave') { const to = cleanListName(($('#l-ren') || {}).value), old = lf.list;
@@ -1452,10 +1453,21 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
   sheet.addEventListener('touchend', end); sheet.addEventListener('touchcancel', end);
 })();
 
+/* ---------- light or dark: dark unless this device chose light ---------- */
+const THEME = 'wl-theme';
+function applyTheme(t) {
+  if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme');
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.removeAttribute('media'); m.setAttribute('content', t === 'light' ? '#f2f0f6' : '#13111b'); });
+  const b = $('#theme-btn'); if (b) b.setAttribute('aria-label', t === 'light' ? 'Switch to dark mode' : 'Switch to light mode');
+}
+{ if (!$('#theme-btn')) { const br = document.querySelector('header .brand'); if (br) br.insertAdjacentHTML('beforeend', '<button class="tbtn" id="theme-btn" data-act="theme" aria-label="Switch to light mode" title="Light or dark mode"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>'); }
+  let saved = null; try { saved = localStorage.getItem(THEME); } catch (err) { /* blocked */ }
+  applyTheme(saved === 'light' ? 'light' : 'dark'); }
+
 /* An older saved copy of the page may lack newer sections: add them, and fetch the fresh page once. */
 ['profile', 'friend'].forEach(v => { if (!$('#v-' + v)) { const sec = document.createElement('section'); sec.id = 'v-' + v; sec.dataset.view = v; sec.hidden = true; $('main').appendChild(sec); } });
 (function () {
-  const BUILD = 6, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
+  const BUILD = 7, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
   if (page >= BUILD) return;
   try { if (sessionStorage.getItem('wl-reload') === String(BUILD)) return; sessionStorage.setItem('wl-reload', String(BUILD)); } catch (err) { if (/[?&]v=/.test(location.search)) return; }
   location.replace(location.pathname + '?v=' + Date.now() + location.hash);

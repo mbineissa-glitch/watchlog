@@ -1,8 +1,9 @@
 :root{/* layout: poster wall, bottom sheet for one title; tab bar at the bottom on phones, at the top on wide screens */
---bg:#f2f0f6;--surface:#ffffff;--ink:#1a1726;--muted:#676079;--line:#dcd8e6;--accent:#a96a00;--film:#b07200;--show:#0b7f86;--anime:#c2315c;--good:#1f8a4c;
+--bg:#13111b;--surface:#1e1b2a;--ink:#f1ece4;--muted:#a39db5;--line:#322d44;--accent:#f2b33d;--film:#f2b33d;--show:#4fc3c7;--anime:#ff7d9c;--good:#5fd08b;color-scheme:dark;
 --display:"Big Shoulders Display","Arial Narrow",Impact,sans-serif;--body:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
 --gut:max(16px,env(safe-area-inset-left));--gutr:max(16px,env(safe-area-inset-right))}
-@media (prefers-color-scheme:dark){:root{--bg:#13111b;--surface:#1e1b2a;--ink:#f1ece4;--muted:#a39db5;--line:#322d44;--accent:#f2b33d;--film:#f2b33d;--show:#4fc3c7;--anime:#ff7d9c;--good:#5fd08b;color-scheme:dark}}
+/* dark is the default; the button in the header switches this device to light and remembers it */
+:root[data-theme=light]{--bg:#f2f0f6;--surface:#ffffff;--ink:#1a1726;--muted:#676079;--line:#dcd8e6;--accent:#a96a00;--film:#b07200;--show:#0b7f86;--anime:#c2315c;--good:#1f8a4c;color-scheme:light}
 *{box-sizing:border-box}
 html,body{margin:0}
 html.lock,html.lock body{overflow:hidden}
@@ -20,7 +21,12 @@ nav,.btn,.chip,.poster,.tile,h1,h2,.tabbar{-webkit-user-select:none;user-select:
 body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:15}
 header.top{padding:calc(16px + env(safe-area-inset-top)) 0 10px}
 .brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.brand h1{font-size:44px;font-weight:800;line-height:.9}
+.brand h1{font-size:44px;font-weight:800;line-height:.9;margin-right:auto}
+.tbtn{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);display:grid;place-items:center;padding:0;transition:transform .08s}
+.tbtn:active{transform:scale(.94)}
+.tbtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tbtn .moon,:root[data-theme=light] .tbtn .sun{display:none}
+:root[data-theme=light] .tbtn .moon{display:block}
 .brand h1 b{color:var(--accent)}
 .who{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-width:0}
 nav.tabs{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
