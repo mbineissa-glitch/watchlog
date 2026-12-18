@@ -352,12 +352,31 @@ function vSheet(soft) {
 
 /* ---------- account ---------- */
 function vAuth() {
+  if (authMode === 'reset') {
+    $('#sheet-body').innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
+      <h3 style="font-size:30px;margin-bottom:6px">Choose a new password</h3>
+      <form class="form" id="resetform" novalidate>
+        <label>New password<input id="au-new" type="password" autocomplete="new-password" minlength="6" required></label>
+        <div class="acts" style="margin:0"><button class="btn pri" type="submit">Save new password</button></div>
+        <p class="fine" id="au-msg" style="margin:0"></p>
+      </form>`;
+    $('#scrim').hidden = false;
+    $('#resetform').addEventListener('submit', async ev => {
+      ev.preventDefault(); const password = $('#au-new').value, msg = $('#au-msg');
+      if (password.length < 6) { msg.textContent = 'Use at least 6 characters.'; return; }
+      msg.textContent = 'Saving…';
+      const res = await sb.auth.updateUser({ password });
+      if (res.error) { msg.textContent = res.error.message; return; }
+      authMode = null; $('#scrim').hidden = true; toast('Password changed. You are signed in.');
+    });
+    return;
+  }
   $('#sheet-body').innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button>
     <h3 style="font-size:30px;margin-bottom:6px">Your account</h3><p class="meta">Sign in with your email and a password. New here? Fill both in and choose Create account.</p>
     <form class="form" id="authform" novalidate>
       <label>Email<input id="au-email" type="email" autocomplete="email" required></label>
       <label>Password<input id="au-pass" type="password" autocomplete="current-password" minlength="6" required></label>
-      <div class="acts" style="margin:0"><button class="btn pri" type="submit" data-mode="in">Sign in</button><button class="btn" type="submit" data-mode="up">Create account</button></div>
+      <div class="acts" style="margin:0"><button class="btn pri" type="submit" data-mode="in">Sign in</button><button class="btn" type="submit" data-mode="up">Create account</button><button class="btn" type="button" data-act="forgot">Forgot password?</button></div>
       <p class="fine" id="au-msg" style="margin:0"></p>
     </form>`;
   $('#scrim').hidden = false;
@@ -478,6 +497,13 @@ document.addEventListener('click', ev => {
   else if (act === 'close') closeSheet();
   else if (act === 'login') { authMode = 'in'; vAuth(); }
   else if (act === 'logout') sb.auth.signOut();
+  else if (act === 'forgot') {
+    const email = $('#au-email').value.trim(), msg = $('#au-msg');
+    if (!email) { msg.textContent = 'Type your email above first, then tap Forgot password.'; return; }
+    msg.textContent = 'Sending…';
+    sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })
+      .then(r => { msg.textContent = r.error ? r.error.message : 'If that email has an account, a reset link is on its way. Open it on this device.'; });
+  }
   else if (act === 'dk') { disc.k = b.dataset.k; disc.q = ''; $('#q').value = ''; loadDiscover(true); }
   else if (act === 'more') loadDiscover(false);
   else if (act === 'lk') { lf.k = b.dataset.k; vList(); }
@@ -529,6 +555,7 @@ route();
 if (sb) {
   sb.auth.onAuthStateChange((event, session) => {
     const u = session ? session.user : null;
+    if (event === 'PASSWORD_RECOVERY') { authMode = 'reset'; cur = null; setTimeout(vAuth, 0); }
     if ((u && u.id) === (user && user.id)) return;
     user = u;
     if (user) setTimeout(loadMine, 0); else { mine = {}; loaded = false; paint(); }
