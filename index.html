@@ -202,8 +202,8 @@ footer{color:var(--muted);font-size:12px;padding:0 0 40px}
 <div id="scrim" hidden><div id="sheet" role="dialog" aria-modal="true" aria-label="Details"><div id="sheet-body"></div></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js"></script>
+<script>document.write('<script src="config.js?'+Date.now()+'"><\/script>')</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
-<script src="app.js"></script>
+<script>document.write('<script src="app.js?'+Date.now()+'"><\/script>')</script>
 </body>
 </html>
