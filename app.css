@@ -91,6 +91,10 @@ a.btn.pri{color:var(--bg)}a.btn.on{color:var(--accent)}
 .poster .fl{position:absolute;top:4px;right:4px;width:36px;height:36px;border:0;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:16px;line-height:1;padding:0}
 .poster .fl.on{background:#f2b33d;color:#1a1726}
 .poster .dn{position:absolute;right:8px;bottom:8px;background:#1f8a4c;color:#fff;border-radius:4px;font:600 11px/1 var(--body);padding:4px 6px;letter-spacing:.06em;text-transform:uppercase}
+.poster .sc{position:absolute;left:6px;bottom:6px;display:flex;align-items:center;gap:3px;background:rgba(0,0,0,.7);color:#fff;border-radius:6px;font:700 12px/1 var(--body);padding:4px 6px;font-variant-numeric:tabular-nums}
+.sc i,.rs i{font-style:normal;color:#f5c518}
+.poster .sc.off{visibility:hidden}
+.poster:not(.sm) .pt{padding-bottom:32px}
 .poster .rk{position:absolute;left:8px;top:4px;font:800 38px/1 var(--display);color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.6)}
 .poster .rt{position:absolute;right:6px;bottom:6px;background:#f2b33d;color:#1a1726;border-radius:6px;font:700 12px/1 var(--body);padding:4px 6px}
 .poster.sm{border-top-width:3px;border-radius:6px}
@@ -187,6 +191,8 @@ code{background:var(--surface);border:1px solid var(--line);border-radius:4px;pa
   .poster .kb{top:6px;left:6px;font-size:9.5px;padding:3px 5px}
   .poster .fl{width:30px;height:30px;font-size:14px;top:3px;right:3px}
   .poster .rk{font-size:32px}
+  .poster .sc{left:5px;bottom:5px;font-size:11px;padding:3px 5px}
+  .poster .dn{right:5px;bottom:5px;font-size:9.5px;padding:3px 5px}
   .card .ct{font-size:13.5px}
   .card .cm{font-size:12px}
   .cbtn{gap:4px}

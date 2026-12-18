@@ -69,7 +69,7 @@ function toLite(r, media) {
   return o;
 }
 async function fetchMeta(media, id) {
-  const d = await tm('/' + media + '/' + id);
+  const d = await tm('/' + media + '/' + id, media === 'tv' ? { append_to_response: 'external_ids' } : {});
   const k = kindOf(media, (d.genres || []).map(g => g.id), d.original_language);
   const date = d.release_date || d.first_air_date || '';
   const m = { t: d.title || d.name || 'Untitled', p: d.poster_path || '', k, y: Number(date.slice(0, 4)) || 0, date,
@@ -87,7 +87,7 @@ async function fetchMeta(media, id) {
   (m.s || []).forEach(s => { const o = old.find(x => x.n === s.n); if (o && o.rt) s.rt = o.rt; });
   metaCache[key] = m;
   const bc = d.belongs_to_collection;
-  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null };
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null };
   return m;
 }
 const collections = {}; // collection id -> films in release order
@@ -119,6 +119,56 @@ async function loadSeason(key, n) {
 }
 const metaOf = key => metaCache[key] || (mine[key] && mine[key].m) || null;
 
+/* ---------- ratings: IMDb (through OMDb) when a key is set, otherwise TMDB's own score ---------- */
+const hasOmdb = !!(C.OMDB_API_KEY || '').trim();
+const SCORES = 'wl-scores-v1', DAY = 864e5;
+let scores = {}, omdbOff = false, scoreT;   // scores[key] = [value, source, time]; source 1 = IMDb, 0 = TMDB, 2 = TMDB because IMDb has no rating
+try { scores = JSON.parse(localStorage.getItem(SCORES) || '{}') || {}; } catch (err) { scores = {}; }
+const saveScores = () => { clearTimeout(scoreT); scoreT = setTimeout(() => { try { localStorage.setItem(SCORES, JSON.stringify(scores)); } catch (err) { /* storage full or blocked */ } }, 1000); };
+const scoreStale = sc => !sc || Date.now() - sc[2] > 7 * DAY || (hasOmdb && !omdbOff && sc[1] === 0);
+const scoreInner = v => v ? '<i>★</i>' + v.toFixed(1) : '';
+function scoreHTML(key, fallback) {
+  const sc = scores[key], v = sc ? sc[0] : Math.round((Number(fallback) || 0) * 10) / 10;
+  return `<span class="sc${v ? '' : ' off'}" data-sk="${key}">${scoreInner(v)}</span>`;
+}
+function scoreLine(key) {   // for the title sheet: says where the number comes from
+  const sc = scores[key], x = extra[key] || {}, v = sc ? sc[0] : Math.round((x.vote || 0) * 10) / 10;
+  return v ? ' · <i>★</i> ' + (sc && sc[1] === 1 ? 'IMDb ' : 'TMDB ') + v.toFixed(1) : '';
+}
+async function fetchScore(key) {
+  const [media, id] = split(key);
+  await fetchMeta(media, id);   // gives TMDB's score and the IMDb id
+  const x = extra[key] || {}; let val = Math.round((x.vote || 0) * 10) / 10, src = 0;
+  if (hasOmdb && !omdbOff) {
+    src = 2;
+    if (x.imdb) try {
+      const r = await fetch('https://www.omdbapi.com/?apikey=' + encodeURIComponent(C.OMDB_API_KEY.trim()) + '&i=' + encodeURIComponent(x.imdb));
+      if (r.status === 401) { omdbOff = true; src = 0; }   // wrong key, or today's free lookups are used up
+      else { const d = await r.json(), n = parseFloat(d.imdbRating); if (d.Response === 'True' && n > 0) { val = n; src = 1; } else if (d.Response !== 'True' && /limit|key/i.test(d.Error || '')) { omdbOff = true; src = 0; } }
+    } catch (err) { src = 0; }
+  }
+  if (!val) return;
+  scores[key] = [val, src, Date.now()]; saveScores();
+  document.querySelectorAll('.sc[data-sk="' + key + '"]').forEach(el => { el.innerHTML = scoreInner(val); el.classList.remove('off'); });
+  document.querySelectorAll('.rs[data-sr="' + key + '"]').forEach(el => { el.innerHTML = scoreLine(key); });
+}
+const scoreQ = [], scoreBusy = new Set(); let scoreActive = 0;
+function pumpScores() {
+  while (scoreActive < 4 && scoreQ.length) { const k = scoreQ.shift(); scoreActive++; fetchScore(k).catch(() => {}).then(() => { scoreActive--; scoreBusy.delete(k); pumpScores(); }); }
+}
+const scoreIO = hasTmdb && 'IntersectionObserver' in window ? new IntersectionObserver(list => list.forEach(en => {
+  if (!en.isIntersecting) return;
+  const el = en.target, key = el.dataset.sk; scoreIO.unobserve(el);
+  if (!scoreStale(scores[key]) || scoreBusy.has(key)) return;
+  if ((!hasOmdb || omdbOff) && !el.classList.contains('off')) return;   // TMDB's score is already showing and no IMDb lookup is possible
+  scoreBusy.add(key); scoreQ.push(key); pumpScores();
+}), { rootMargin: '300px' }) : null;
+if (scoreIO) {   // look up ratings only for posters that come into view
+  let pending = 0;
+  const watch = () => { pending = 0; document.querySelectorAll('.sc[data-sk]:not([data-w])').forEach(el => { el.dataset.w = '1'; scoreIO.observe(el); }); };
+  new MutationObserver(() => { if (!pending) pending = setTimeout(watch, 60); }).observe(document.body, { childList: true, subtree: true });
+}
+
 /* ---------- derived ---------- */
 const isSeries = m => Array.isArray(m.s);
 const totalEps = m => m.s.reduce((a, s) => a + s.c, 0);
@@ -146,7 +196,7 @@ function poster(key, o, sm) {
   const e = mine[key], m = metaOf(key), done = m && e && stateOf(e, m) === 'done';
   return `<div class="poster k-${o.k}${sm ? ' sm' : ''}" style="--h:${hue(o.t)}">`
     + (o.p ? `<img src="${IMG}${sm ? 'w154' : 'w342'}${esc(o.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(o.t)}</span>`)
-    + `<i class="kb">${KIND[o.k]}</i>`
+    + `<i class="kb">${KIND[o.k]}</i>` + (sm ? '' : scoreHTML(key, o.vote))
     + `<button class="fl${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-label="${e && e.f ? 'Remove flag from' : 'Flag'} ${esc(o.t)}" aria-pressed="${!!(e && e.f)}">⚑</button>`
     + (done ? '<span class="dn">Done</span>' : '') + '</div>';
 }
@@ -335,7 +385,7 @@ function vSheet(soft) {
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
   const len = ser ? (m.s.length > 1 ? m.s.length + ' seasons, ' : '') + totalEps(m) + ' episodes' : (m.min ? fmtTime(m.min) : '');
-  h += `<div class="meta">${esc([m.y || '', len, x.vote ? 'TMDB ' + (Math.round(x.vote * 10) / 10) : ''].filter(Boolean).join(' · '))}</div>
+  h += `<div class="meta">${esc([m.y || '', len].filter(Boolean).join(' · '))}<span class="rs" data-sr="${key}">${scoreLine(key)}</span></div>
     <div class="pills"><span class="pill ${m.k}">${KIND[m.k]}</span>${(m.g || []).map(g => `<span class="pill muted">${esc(g)}</span>`).join('')}
     ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? '<span class="pill muted">Watching</span>' : ''}
     ${m.on && rel ? '<span class="pill muted">Still airing</span>' : ''}</div>
