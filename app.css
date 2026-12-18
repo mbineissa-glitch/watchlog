@@ -110,6 +110,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
 .pv img{width:24px;height:24px;border-radius:50%;object-fit:cover}
 .pv:not(:has(img)){padding-left:10px}
 .wp a{color:var(--accent)}
+.unf{margin:10px 2px 0}.unf a{color:var(--accent);font-weight:600}
 .tiles.mini{grid-template-columns:repeat(3,1fr)}
 .tiles.mini .tile b{font-size:22px}
 .frow.sq{grid-template-columns:1fr}

@@ -355,6 +355,25 @@ const seasonEps = (e, n) => watchedSet(e, n).length;
 function seen(e, m) { if (!isSeries(m)) return e && e.w ? 1 : 0; let n = 0; outSeasons(m).forEach(s => { n += Math.min(s.c, seasonEps(e, s.n)); }); return n; }
 function prog(e, m) { if (!isSeries(m)) return seen(e, m); const t = totalEps(m); return t ? seen(e, m) / t : 0; }
 function stateOf(e, m) { const p = prog(e, m); return p >= 1 ? 'done' : p > 0 ? 'watching' : 'none'; }
+const IDLE_DAYS = 30;
+const lastLog = e => (e && (e.lw || e.u)) || 0;   // when an episode was last logged (before that was recorded: the last change to the title)
+function unfin(e, m) {   // '' | 'hold' (you stopped it yourself) | 'idle' (no episode logged for 30 days)
+  if (!e || !isSeries(m) || stateOf(e, m) !== 'watching') return '';
+  if (e.h) return 'hold';
+  if (Date.now() - lastLog(e) <= IDLE_DAYS * DAY) return '';
+  if (newSeason(e, m)) return '';   // a season that just came out still gets its turn in Continue watching
+  const p = nextPos(e, m), nx = m.next;
+  if (p && nx && nx.d >= today() && (p.n > nx.s || (p.n === nx.s && p.i >= nx.e))) return '';   // caught up: the next episode has not aired yet
+  return 'idle';
+}
+const phase = (e, m) => { const st = stateOf(e, m); return st === 'watching' && unfin(e, m) ? 'unfinished' : st; };   // none | watching | unfinished | done
+function lastSeen(e, m) {   // "S5 E13": the last episode before the first one you have not watched
+  const p = nextPos(e, m), os = outSeasons(m); if (!p) return '';
+  const lab = (n, i) => (m.s.length > 1 ? 'S' + n + ' ' : '') + 'E' + i;
+  if (p.i > 1) return lab(p.n, p.i - 1);
+  const ix = os.findIndex(x => x.n === p.n); return ix > 0 ? lab(os[ix - 1].n, os[ix - 1].c) : '';
+}
+const stoppedAt = (e, m) => { const l = lastSeen(e, m); return l ? 'Stopped at ' + l : seen(e, m) + ' / ' + totalEps(m) + ' eps'; };
 const minutes = (e, m) => isSeries(m) ? outSeasons(m).reduce((a, s) => a + Math.min(s.c, seasonEps(e, s.n)) * (s.rt || m.em || 0), 0) : (e && e.w ? (m.min || 0) : 0);
 function rating(e, m) {
   if (!e) return 0; if (!isSeries(m)) return Number(e.r) || 0;
@@ -403,7 +422,7 @@ function card(key, o, add) {
   let p = 0, sub = o.date && o.date > today() ? 'Out ' + fmtDate(o.date) : o.sd && o.date ? fmtDate(o.date) : (o.y || '');
   if (e && m) {
     p = prog(e, m); const r = rating(e, m);
-    if (isSeries(m) && p > 0 && p < 1) sub = seen(e, m) + ' / ' + totalEps(m) + ' eps';
+    if (isSeries(m) && p > 0 && p < 1) sub = unfin(e, m) ? stoppedAt(e, m) : seen(e, m) + ' / ' + totalEps(m) + ' eps';
     else if (r) sub = (o.y || '') + ' · ★ ' + fmtR(r);
   }
   const btns = cardBtns(key, o, add);
@@ -560,7 +579,8 @@ function vHome() {
   const avg = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0;
   const kmax = Math.max(1, ...Object.values(byK));
   const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
-  const watching = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
+  const watching = list.filter(x => isSeries(x.m) && phase(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
+  const unf = list.filter(x => phase(x.e, x.m) === 'unfinished').length;
   const cont = watching.filter(x => newSeason(x.e, x.m)).concat(watching.filter(x => !newSeason(x.e, x.m)));   // a new season that is out goes first
   const soon = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'done' && comingSeason(x.m)).sort((a, b) => comingSeason(a.m).d.localeCompare(comingSeason(b.m).d));
   const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none');
@@ -585,7 +605,8 @@ function vHome() {
       + `<button class="btn" data-act="next" data-key="${key}" aria-label="Log one more episode of ${esc(m.t)}">+1 ep</button></div>`;
   }).join('') + soon.slice(0, 3).map(({ key, m }) => { const cs = comingSeason(m);
     return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)} <span class="pill muted">New season soon</span></b><span>Season ${cs.n} starts ${esc(fmtDate(cs.d))}. You are caught up.</span></div><span></span></div>`;
-  }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}</div>
+  }).join('') + '</div>' : '<p class="empty">Nothing in progress. Open a show or anime in Discover and log an episode to see it here.</p>'}
+    ${unf ? `<p class="fine unf"><a href="#list" data-act="goto" data-st="unfinished" data-sort="recent">${unf} unfinished</a> · stopped by you, or no episode logged for ${IDLE_DAYS} days</p>` : ''}</div>
   ${fyHome.length ? `<div class="sec"><h2>For you<a class="more" href="#discover" data-act="gofy">See all</a></h2><div class="rail" id="rail-foryou">${fyHome.map(o => card(keyOf(o.media, o.id), o)).join('')}</div></div>` : ''}
   <div class="sec"><h2>Your top rated${top.length ? go('all', 'rate') : ''}</h2>${top.length ? '<div class="rail" id="rail-top">' + top.map((x, i) => rcard(x.key, x.m, i + 1, rating(x.e, x.m))).join('') + '</div>'
     : '<p class="empty">Rate a film, or a season of a series, and your best ten line up here.</p>'}</div>
@@ -664,7 +685,7 @@ function vList() {
     : `<button class="btn" data-act="lren">Rename</button><button class="btn" data-act="ldel">${lf.del ? 'Tap again to delete' : 'Delete list'}</button>`);
   const q = plain(lf.q), filtered = !!(q || lf.g || lf.list || lf.k !== 'all' || lf.st !== 'all');
   const fb = $('#l-filt'), nf = (lf.st !== 'all') + !!lf.g + !!lf.list; if (fb) { fb.textContent = 'Filters' + (nf ? ' · ' + nf : ''); fb.classList.toggle('on', nf > 0); }
-  let l = all.filter(({ e, m }) => (lf.k === 'all' || m.k === lf.k) && (lf.st === 'all' || (lf.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === lf.st))
+  let l = all.filter(({ e, m }) => (lf.k === 'all' || m.k === lf.k) && (lf.st === 'all' || (lf.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : phase(e, m) === lf.st))
     && (!lf.g || (m.g || []).includes(lf.g)) && (!lf.list || own(e.l, lf.list)) && (!q || plain(m.t).includes(q)));
   const inOrder = lf.list && lf.sort === 'recent';
   const by = { recent: (a, b) => (b.e.u || 0) - (a.e.u || 0), az: (a, b) => a.m.t.localeCompare(b.m.t), rate: (a, b) => rating(b.e, b.m) - rating(a.e, a.m), year: (a, b) => (b.m.y || 0) - (a.m.y || 0) };
@@ -693,6 +714,7 @@ const upOpen = {};
 function vUpcoming() {
   const t = today(), yours = [];
   for (const { key, e, m } of entries()) {
+    if (e.h) continue;
     if (isSeries(m) && m.next && m.next.d >= t) yours.push({ d: m.next.d, h: uRow(key, m, fmtDate(m.next.d), 'Season ' + m.next.s + ', episode ' + m.next.e) });
     else if (comingSeason(m)) yours.push({ d: comingSeason(m).d, h: uRow(key, m, fmtDate(comingSeason(m).d), 'Season ' + comingSeason(m).n + ' starts') });
     else if (m.date && m.date > t) yours.push({ d: m.date, h: uRow(key, m, fmtDate(m.date), isSeries(m) ? 'Premiere' : 'Release') });
@@ -747,14 +769,15 @@ function vSheet(soft) {
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
-  const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m);
+  const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m), uf = ser ? unfin(e, m) : '';
   const epsAll = ser ? (totalEps(m) || m.s.reduce((a, x2) => a + x2.c, 0)) : 0;
   const len = ser ? (epsAll ? (outSeasons(m).length > 1 ? outSeasons(m).length + ' seasons, ' : '') + epsAll + (epsAll === 1 ? ' episode' : ' episodes') : '') : (m.min ? fmtTime(m.min) : '');
   const cs = ser && outSeasons(m).length ? comingSeason(m) : null;   // a first season that has not started is already covered by the "Out" date
   h += `<div class="meta">${esc([m.y || '', len].filter(Boolean).join(' · '))}<span class="rs" data-sr="${key}">${scoreLine(key)}</span></div>
     <div class="pills"><span class="pill ${m.k}">${KIND[m.k]}</span>${(m.g || []).map(g => `<span class="pill muted">${esc(g)}</span>`).join('')}
-    ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? '<span class="pill muted">Watching</span>' : ''}
+    ${!rel ? `<span class="pill muted">Out ${esc(fmtDate(m.date))}</span>` : s === 'done' ? '<span class="pill done">Completed</span>' : s === 'watching' ? `<span class="pill muted">${uf ? 'Unfinished' : 'Watching'}</span>` : ''}
     ${m.on && rel ? '<span class="pill muted">Still airing</span>' : ''}</div>
+    ${uf ? `<div class="meta">Unfinished: ${uf === 'hold' ? 'you stopped' + (lastSeen(e, m) ? ' at ' + lastSeen(e, m) : ' it') : 'no episode logged since ' + esc(fmtDate(new Date(lastLog(e)).toISOString().slice(0, 10)))}</div>` : ''}
     ${r ? `<div class="meta">Your rating: <b style="color:var(--accent)">★ ${fmtR(r)}</b>${ser && m.s.length > 1 ? ' (average of rated seasons)' : ''}</div>` : ''}
     ${(ser ? s === 'done' : !!e.w) ? `<div class="meta">${ser ? 'Finished' : 'Watched'}: <b>${e.wd ? esc(fmtDate(e.wd)) : 'no date'}</b> <button class="lnk" data-act="wdtog" aria-expanded="${wdOpen}">${e.wd ? 'Change' : 'Set date'}</button></div>` : ''}
     ${cs ? `<div class="meta">New season: Season ${cs.n} starts ${esc(fmtDate(cs.d))}</div>` : ''}
@@ -773,7 +796,8 @@ function vSheet(soft) {
   }
   h += `<div class="acts"><button class="btn${e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!e.f}">⚑ ${e.f ? 'Flagged' : 'Flag to watch'}</button>`;
   if (rel) {
-    if (ser && m.s.length) h += `<button class="btn pri" data-act="all" data-key="${key}">Mark all watched</button><button class="btn" data-act="clear" data-key="${key}">Clear progress</button>`;
+    if (ser && m.s.length) h += `<button class="btn pri" data-act="all" data-key="${key}">Mark all watched</button><button class="btn" data-act="clear" data-key="${key}">Clear progress</button>`
+      + (s === 'watching' ? `<button class="btn${uf ? ' on' : ''}" data-act="hold" data-key="${key}" aria-pressed="${!!uf}">${uf ? 'Resume watching' : 'Stop watching'}</button>` : '');
     else if (!ser) h += `<button class="btn${e.w ? ' on' : ' pri'}" data-act="watch" data-key="${key}">${e.w ? '✓ Watched (undo)' : 'Mark watched'}</button>`;
     else if (m.prov) h += '<button class="btn pri" disabled>Mark all watched</button><button class="btn" disabled>Clear progress</button>';   // same buttons, live once the episode list is known
   }
@@ -1066,7 +1090,7 @@ function backupCSV() {
   const cell = v => { let t = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const rows = [['Title', 'Type', 'Year', 'Status', 'My rating', 'Watched', 'Out of', 'Minutes watched', 'Finished on', 'Lists', 'Link']];
   entries().sort((a, b) => a.m.t.localeCompare(b.m.t)).forEach(({ key, e, m }) => { const [media, id] = split(key), st = stateOf(e, m);
-    rows.push([m.t, KIND[m.k] || '', m.y || '', st === 'done' ? 'Completed' : st === 'watching' ? 'Watching' : e.f ? 'Flagged' : 'In list', fmtR(rating(e, m)), seen(e, m), isSeries(m) ? totalEps(m) : 1, Math.round(minutes(e, m)), e.wd || '', Object.keys(e.l || {}).join('; '), 'https://www.themoviedb.org/' + media + '/' + id]); });
+    rows.push([m.t, KIND[m.k] || '', m.y || '', st === 'done' ? 'Completed' : st === 'watching' ? (unfin(e, m) ? 'Unfinished' : 'Watching') : e.f ? 'Flagged' : 'In list', fmtR(rating(e, m)), seen(e, m), isSeries(m) ? totalEps(m) : 1, Math.round(minutes(e, m)), e.wd || '', Object.keys(e.l || {}).join('; '), 'https://www.themoviedb.org/' + media + '/' + id]); });
   return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n');
 }
 function backupRead(text) {   // only well-formed entries are accepted from a file
@@ -1137,7 +1161,7 @@ function vProfile() {
 }
 function fcard(key, e, m) {
   const p = prog(e, m), r = rating(e, m), s = stateOf(e, m);
-  let sub = isSeries(m) && p > 0 && p < 1 ? seen(e, m) + ' / ' + totalEps(m) + ' eps' : s === 'done' ? 'Watched' : e.f ? 'Flagged' : '';
+  let sub = isSeries(m) && p > 0 && p < 1 ? (unfin(e, m) ? stoppedAt(e, m) : seen(e, m) + ' / ' + totalEps(m) + ' eps') : s === 'done' ? 'Watched' : e.f ? 'Flagged' : '';
   if (r) sub += (sub ? ' · ' : '') + '★ ' + fmtR(r);
   if (!lite[key]) { const [media, id] = split(key); lite[key] = { media, id, t: m.t, p: m.p || '', k: m.k, y: m.y, date: m.date || '' }; }
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(m.t)}"><div class="poster k-${m.k}" style="--h:${hue(m.t)}">`
@@ -1149,7 +1173,7 @@ function vFriend() {
   if (document.activeElement && document.activeElement.id === 'rp-in' && el.contains(document.activeElement)) return;   // do not redraw under someone typing a reply
   if (!user || !friendId || !social.friends.includes(friendId)) { el.innerHTML = '<p class="empty">Open a friend from your profile to see their list.</p><div class="acts"><a class="btn" href="#profile" style="text-decoration:none">Back to profile</a></div>'; return; }
   const list = listOf(frEntries[friendId]), s = statsOf(list), both = list.filter(x => mine[x.key] && mine[x.key].m && stateOf(x.e, x.m) === 'done' && stateOf(mine[x.key], mine[x.key].m) === 'done').length;
-  let l = list.filter(({ e, m }) => ffilt.st === 'all' || (ffilt.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === ffilt.st));
+  let l = list.filter(({ e, m }) => ffilt.st === 'all' || (ffilt.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : phase(e, m) === ffilt.st));
   const freshN = l.filter(x => unseenByMe(x.key)).length;
   if (ffilt.fresh) l = l.filter(x => unseenByMe(x.key));
   l.sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
@@ -1170,7 +1194,7 @@ function vFriend() {
     <div class="sec"><h2>${esc(nameOf(friendId))}</h2>
     ${ffilt.tab === 'recs' ? '' : tiles}</div>
     <div class="seg" role="tablist"><button class="btn${ffilt.tab !== 'recs' ? ' on' : ''}" role="tab" aria-selected="${ffilt.tab !== 'recs'}" data-act="ftab" data-k="list">List</button><button class="btn${ffilt.tab === 'recs' ? ' on' : ''}" role="tab" aria-selected="${ffilt.tab === 'recs'}" data-act="ftab" data-k="recs">Recommendations${th.length ? ' <small>' + th.length + '</small>' : ''}${wait ? '<i class="dot">' + wait + '</i>' : ''}</button></div>
-    ${ffilt.tab === 'recs' ? `<div class="sec">${thread}<p class="fine" style="margin-top:10px">To send one, open any title and tap Recommend.</p></div>` : `    <div class="sec"><div class="chips" style="margin-bottom:8px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
+    ${ffilt.tab === 'recs' ? `<div class="sec">${thread}<p class="fine" style="margin-top:10px">To send one, open any title and tap Recommend.</p></div>` : `    <div class="sec"><div class="chips" style="margin-bottom:8px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('unfinished', 'Unfinished')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
     <div class="acts" style="margin:0 0 12px"><button class="btn${ffilt.fresh ? ' pri' : ''}" data-act="ffresh" aria-pressed="${ffilt.fresh}">${ffilt.fresh ? '✓ ' : ''}Only what I haven\u2019t seen (${freshN})</button></div>
     ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : `<p class="empty">${ffilt.fresh ? 'Nothing new here: you have seen or started everything in this view.' : 'Nothing here yet.'}</p>`}</div>`}
     <div class="acts"><button class="btn" data-act="frremove" data-id="${friendId}">Remove friend</button></div>`;
@@ -1180,7 +1204,7 @@ function friendLines(key) {
   for (const id of social.friends) {
     const e = (frEntries[id] || {})[key]; if (!e || !e.m) continue;
     const m = e.m, s = stateOf(e, m), r = rating(e, m);
-    const what = s === 'done' ? 'watched it' : s === 'watching' ? 'is on ' + seen(e, m) + ' of ' + totalEps(m) : e.f ? 'flagged it' : '';
+    const what = s === 'done' ? 'watched it' : s === 'watching' ? (unfin(e, m) ? 'left it unfinished' + (lastSeen(e, m) ? ' at ' + lastSeen(e, m) : '') : 'is on ' + seen(e, m) + ' of ' + totalEps(m)) : e.f ? 'flagged it' : '';
     if (what) out.push(`<div class="meta"><b>${esc(nameOf(id))}</b> ${what}${r ? ' · ★ ' + fmtR(r) : ''}</div>`);
   }
   if (user) for (const r of social.recAll) if (recKey(r) === key) out.push(r.from_user === user.id
@@ -1252,7 +1276,8 @@ function save(key) {
 }
 function trackDates(e, m, was, wasDone, quiet) {   // e.a = { 'YYYY-MM': episodes or films logged that month }, e.wd = the day it was finished
   const now = seen(e, m), d = now - was;
-  if (now <= 0) { delete e.a; delete e.wd; return; }
+  if (now <= 0) { delete e.a; delete e.wd; delete e.lw; delete e.h; return; }
+  if (d > 0 && isSeries(m)) { e.lw = Date.now(); delete e.h; }
   const live = d > 0 && d <= 3 && !quiet;   // a few at a time means watching now; bulk marking is history and gets no date
   if (live) { const ym = today().slice(0, 7); e.a = e.a || {}; e.a[ym] = (Number(e.a[ym]) || 0) + d; }
   else if (d < 0 && e.a) { let left = -d; Object.keys(e.a).sort().reverse().forEach(k => { const t = Math.min(left, Number(e.a[k]) || 0); e.a[k] -= t; left -= t; if (!(e.a[k] > 0)) delete e.a[k]; }); }
@@ -1276,7 +1301,7 @@ async function mutate(key, fn, quiet) {
   if (e.s) { for (const k in e.s) { const x = e.s[k]; delete x.e; if (!x.w || !x.w.length) delete x.w; if (!x.r) delete x.r; if (!Object.keys(x).length) delete e.s[k]; } if (!Object.keys(e.s).length) delete e.s; }
   delete e.u; delete e.m;
   if (e.rk && !e.rk.length) delete e.rk;
-  if (Object.keys(e).some(k => !['rk', 'a', 'wd'].includes(k))) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
+  if (Object.keys(e).some(k => !['rk', 'a', 'wd', 'lw', 'h'].includes(k))) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
   save(key); paint();
 }
 /* ---------- custom lists: kept inside each list entry (e.l = { name: when added }), so they sync and back up with the list itself ---------- */
@@ -1297,7 +1322,7 @@ function listBulk(old, to) {   // rename a list (to = new name) or delete it (to
     if (!own(e.l, old)) return; n++;
     const v = e.l[old]; delete e.l[old]; if (to && !own(e.l, to)) e.l[to] = v;
     if (!Object.keys(e.l).length) delete e.l;
-    if (!Object.keys(e).some(k => !['rk', 'a', 'wd', 'u', 'm'].includes(k))) delete mine[key];
+    if (!Object.keys(e).some(k => !['rk', 'a', 'wd', 'lw', 'h', 'u', 'm'].includes(k))) delete mine[key];
     save(key);
   });
   cacheSoon(); paint(); return n;
@@ -1440,6 +1465,8 @@ document.addEventListener('click', ev => {
   else if (act === 'next') mutate(key, (e, m) => { const p = nextPos(e, m); if (!p) return; const sn = seasonOf(e, p.n); sn.w = watchedSet(e, p.n).concat(p.i).sort((a, b) => a - b); });
   else if (act === 'all') mutate(key, (e, m) => { outSeasons(m).forEach(s => { seasonOf(e, s.n).w = range(s.c); }); });
   else if (act === 'clear') mutate(key, e => { for (const k in e.s || {}) delete e.s[k].w; });
+  else if (act === 'hold') { const m0 = metaOf(key), was = !!(mine[key] && m0 && unfin(mine[key], m0));   // Resume also restarts the 30 days, so it does not fall straight back
+    mutate(key, e => { if (was) { delete e.h; e.lw = Date.now(); } else e.h = 1; }, true).then(() => toast(was ? 'Back in Continue watching.' : 'Moved to Unfinished. It stays there until you resume it.')); }
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
@@ -1525,6 +1552,7 @@ function setupNotice() {
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
 { const ds = $('#d-sort'), tr = ds && ds.querySelector('[value="trending"]'); if (tr && !ds.querySelector('[value="new"]')) tr.insertAdjacentHTML('afterend', '<option value="new">New</option>'); }
+{ const ls = $('#l-status'), w = ls && ls.querySelector('[value="watching"]'); if (w && !ls.querySelector('[value="unfinished"]')) w.insertAdjacentHTML('afterend', '<option value="unfinished">Unfinished</option>'); }
 { const f = document.querySelector('#v-list .filters');   // search, genre and custom-list filters for My list
   if (f && !$('#l-q')) {
     const old = f.querySelector('.frow'); if (old) old.classList.add('fx');
