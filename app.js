@@ -684,7 +684,7 @@ function vUpcoming() {
 
 /* ---------- title sheet ---------- */
 async function openTitle(key) {
-  authMode = null; recOpen = false; listOpen = false; wdOpen = false; cur = key; vSheet(); $('#sheet').scrollTop = 0;
+  authMode = null; recOpen = false; listOpen = false; wdOpen = false; rateOpen = ''; cur = key; vSheet(); $('#sheet').scrollTop = 0;
   const [media, id] = split(key);
   if (!hasTmdb) return;
   try {
@@ -707,7 +707,7 @@ const sheetBody = () => { const b = $('#sheet-body'); b.__h = null; return b; };
 function vSheet(soft) {
   if (authMode) return vAuth();
   if (!cur) { $('#scrim').hidden = true; return; }
-  if (soft && document.activeElement && document.activeElement.closest('#sheet .sc, #sheet .recbox, #sheet .lbox, #sheet .wdbox')) return;
+  if (soft && (starDrag || (document.activeElement && document.activeElement.closest('#sheet select, #sheet .recbox, #sheet .lbox, #sheet .wdbox')))) return;
   const key = cur, m = metaOf(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
@@ -750,7 +750,7 @@ function vSheet(soft) {
       + (names.length ? `<div class="acts" style="margin:0 0 8px">${names.map(l => `<button class="btn${own(e.l, l.n) ? ' on' : ''}" data-act="lset" data-key="${key}" data-name="${esc(l.n)}" aria-pressed="${own(e.l, l.n)}">${own(e.l, l.n) ? '✓ ' : ''}${esc(l.n)}</button>`).join('')}</div>` : '')
       + `<div class="lnew"><input id="list-new" maxlength="30" placeholder="New list name" aria-label="New list name" autocomplete="off"><button class="btn pri" data-act="lnew" data-key="${key}">Add</button></div></div>`; }
   if (recOpen && social.friends.length) h += `<div class="recbox srow"><label class="fine" for="rec-note" style="margin:0">Add a note (optional), then pick a friend</label><input id="rec-note" maxlength="280" autocomplete="off" style="width:100%;min-height:38px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;margin:6px 0"><div class="acts" style="margin:0">${social.friends.map(id => social.recAll.some(r => r.from_user === user.id && r.to_user === id && recKey(r) === key) ? `<button class="btn" disabled>✓ Sent to ${esc(nameOf(id))}</button>` : `<button class="btn pri" data-act="recsend" data-id="${id}" data-key="${key}">Send to ${esc(nameOf(id))}</button>`).join('')}</div></div>`;
-  if (rel && !ser) h += `<div class="rate" role="group" aria-label="Your rating"><span>Rate</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button class="${e.r === n ? 'on' : ''}" data-act="rate" data-key="${key}" data-n="${n}" aria-pressed="${e.r === n}">${n}</button>`).join('')}</div>`;
+  if (rel && !ser) h += starsHTML(key, '', e.r, 'Your rating');
   if (rel && ser) h += m.s.map(sn => {
     const n = sn.n, c = sn.c, ws = watchedSet(e, n), w = Math.min(c, ws.length), sr = Number(e.s && e.s[n] && e.s[n].r) || 0, name = m.s.length === 1 ? 'Episodes' : 'Season ' + n;
     const sk = key + ':' + n, open = openS.has(sk), eps = seasons[sk];
@@ -764,7 +764,8 @@ function vSheet(soft) {
       <div class="sc"><button class="btn" data-act="tog" data-key="${key}" data-s="${n}" aria-expanded="${open}">Episodes ${open ? '▴' : '▾'}</button>
       <button class="btn" data-act="ep1" data-key="${key}" data-s="${n}"${w >= c || future ? ' disabled' : ''}>+1</button>
       <button class="btn${w >= c ? ' on' : ''}" data-act="sdone" data-key="${key}" data-s="${n}"${future ? ' disabled' : ''}>${w >= c ? '✓ Done' : 'All'}</button>
-      <select id="sr-${key}-${n}" data-sr data-key="${key}" data-s="${n}" aria-label="Rate ${name}"><option value="">Rate</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(v => `<option${sr === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
+      <button class="btn rbtn${sr || rateOpen === sk ? ' on' : ''}" data-act="srate" data-key="${key}" data-s="${n}" aria-expanded="${rateOpen === sk}" aria-label="${sr ? 'Your rating for ' + name + ': ' + fmtR(sr) + '. Change' : 'Rate ' + name}">${sr ? '<i>★</i> ' + fmtR(sr) : 'Rate'}</button></div>
+      ${rateOpen === sk ? starsHTML(key, n, sr, 'Your rating for ' + name) : ''}
       <div class="bar ${m.k}"><i style="width:${Math.round(w / c * 100)}%"></i></div>${list}</div>`;
   }).join('');
   if (rel && (ser || m.min)) h += `<p class="fine">Screen time counted: ${fmtTime(minutes(e, m))}${ser ? '' : ''}.</p>`;
@@ -1234,7 +1235,15 @@ async function mutate(key, fn, quiet) {
   save(key); paint();
 }
 /* ---------- custom lists: kept inside each list entry (e.l = { name: when added }), so they sync and back up with the list itself ---------- */
-let listOpen = false, wdOpen = false;
+let listOpen = false, wdOpen = false, rateOpen = '';
+const STAR = 'M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z';
+const starFill = (v, i) => v >= i + 1 ? 100 : v >= i + 0.5 ? 50 : 0;
+function starsHTML(key, s, v, label) {   // s = season number, or '' for a film
+  v = Number(v) || 0;
+  return `<div class="rate2"><div class="rl"><span>Your rating</span><b class="sv">${v ? fmtR(v) : '\u2013'}</b>${v ? `<button class="lnk" data-act="rclear" data-key="${key}" data-s="${s}">Clear</button>` : '<span class="fine rh">Tap or slide</span>'}</div><div class="stars" role="slider" tabindex="0" aria-label="${esc(label)}, out of 10" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v}" aria-valuetext="${v ? fmtR(v) + ' out of 10' : 'Not rated'}" data-stars data-key="${key}" data-s="${s}" data-v="${v}">`
+    + Array.from({ length: 10 }, (_, i) => `<span class="st"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STAR}"/></svg><i style="width:${starFill(v, i)}%"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STAR}"/></svg></i></span>`).join('')
+    + '</div></div>';
+}
 const listNames = () => { const c = {}; entries().forEach(({ e }) => Object.keys(e.l || {}).forEach(n => { c[n] = (c[n] || 0) + 1; })); return Object.keys(c).sort((a, b) => a.localeCompare(b)).map(n => ({ n, c: c[n] })); };
 const cleanListName = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 30);
 function listBulk(old, to) {   // rename a list (to = new name) or delete it (to = null) across every title in it
@@ -1294,7 +1303,7 @@ function route() {
   if (view !== prev) scrollTo(0, 0);
 }
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
-function closeSheet() { cur = null; authMode = null; recOpen = false; listOpen = false; wdOpen = false; openS.clear(); $('#scrim').hidden = true; }
+function closeSheet() { cur = null; authMode = null; recOpen = false; listOpen = false; wdOpen = false; rateOpen = ''; openS.clear(); $('#scrim').hidden = true; }
 
 document.addEventListener('click', ev => {
   if (ev.target.id === 'scrim') { closeSheet(); return; }
@@ -1347,6 +1356,8 @@ document.addEventListener('click', ev => {
     if (!to || to.startsWith('__')) { toast('Type a name for the list first.'); return; }
     lf.ren = false; if (to !== old) { lf.list = to; listBulk(old, to); toast('List renamed.'); } else vList(); }
   else if (act === 'ldel') { if (!lf.del) { lf.del = true; vList(); return; } const old = lf.list; lf.list = ''; lf.del = false; const n = listBulk(old, null); toast('Deleted the list \u201c' + old + '\u201d. The ' + n + ' titles stay in your list if you flagged, watched or rated them.'); }
+  else if (act === 'srate') { const sk = key + ':' + n; rateOpen = rateOpen === sk ? '' : sk; vSheet(); }
+  else if (act === 'rclear') saveRating(key, b.dataset.s, 0);
   else if (act === 'ltog') { listOpen = !listOpen; vSheet(); }
   else if (act === 'lset') { const name = b.dataset.name; mutate(key, e => { e.l = e.l || {}; if (own(e.l, name)) delete e.l[name]; else e.l[name] = Date.now(); }, true); }
   else if (act === 'lnew') { const name = cleanListName(($('#list-new') || {}).value);
@@ -1388,6 +1399,44 @@ document.addEventListener('click', ev => {
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card, .mt')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
+});
+/* ---------- rating by stars: the value follows the finger and is saved when it lifts ---------- */
+let starDrag = null, starKeyT;
+function saveRating(key, s, v) {
+  const n = Number(s);
+  return mutate(key, (e, m) => { if (s === '' || s == null || !isSeries(m)) e.r = v; else seasonOf(e, n).r = v; }, true);
+}
+const starAt = (row, x) => { const b = row.getBoundingClientRect(); return Math.max(0.5, Math.min(10, Math.ceil((x - b.left) / b.width * 20) / 2)); };
+function starPaint(row, v) {
+  row.dataset.v = v; row.setAttribute('aria-valuenow', v); row.setAttribute('aria-valuetext', v ? fmtR(v) + ' out of 10' : 'Not rated');
+  row.querySelectorAll('.st > i').forEach((f, i) => { f.style.width = starFill(v, i) + '%'; });
+  const out = row.parentElement.querySelector('.sv'); if (out) out.textContent = v ? fmtR(v) : '\u2013';
+}
+document.addEventListener('pointerdown', ev => {
+  const row = ev.target.closest && ev.target.closest('[data-stars]'); if (!row || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+  starDrag = { row, id: ev.pointerId, was: Number(row.dataset.v) || 0, x: ev.clientX, moved: false };
+  try { row.setPointerCapture(ev.pointerId); } catch (err) { /* not capturable */ }
+});
+document.addEventListener('pointermove', ev => {
+  if (!starDrag || ev.pointerId !== starDrag.id) return;
+  if (!starDrag.moved && Math.abs(ev.clientX - starDrag.x) < 4) return;   // a tap is settled when the finger lifts; a slide previews as it goes
+  starDrag.moved = true; starPaint(starDrag.row, starAt(starDrag.row, ev.clientX));
+});
+const starEnd = (ev, cancel) => {
+  if (!starDrag || ev.pointerId !== starDrag.id) return;
+  const { row, was } = starDrag; starDrag = null;
+  if (cancel) { starPaint(row, was); return; }   // the page took the gesture (a vertical scroll): nothing changes
+  const v = starAt(row, ev.clientX); starPaint(row, v);
+  if (v !== was) saveRating(row.dataset.key, row.dataset.s, v);
+};
+document.addEventListener('pointerup', ev => starEnd(ev));
+document.addEventListener('pointercancel', ev => starEnd(ev, true));
+document.addEventListener('keydown', ev => {
+  const row = ev.target && ev.target.matches && ev.target.matches('[data-stars]') ? ev.target : null; if (!row) return;
+  const step = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, ArrowDown: -0.5 }[ev.key]; if (!step) return;
+  ev.preventDefault();
+  const v = Math.max(0.5, Math.min(10, (Number(row.dataset.v) || 0) + step)), key = row.dataset.key, s = row.dataset.s; starPaint(row, v);
+  clearTimeout(starKeyT); starKeyT = setTimeout(() => { saveRating(key, s, v).then(() => { const again = document.querySelector('[data-stars][data-key="' + key + '"][data-s="' + s + '"]'); if (again) again.focus(); }); }, 500);
 });
 document.addEventListener('pointerdown', ev => {
   const c = hasTmdb && ev.target.closest && ev.target.closest('[data-act="open"][data-key]'); if (!c || ev.target.closest('button')) return;
@@ -1449,7 +1498,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
   const sheet = $('#sheet'); let y0 = null, x0 = 0, dy = 0, drag = false;
   sheet.addEventListener('touchstart', ev => {
     y0 = null; drag = false; dy = 0;
-    if (ev.touches.length !== 1 || sheet.scrollTop > 0 || ev.target.closest('input,select,textarea')) return;
+    if (ev.touches.length !== 1 || sheet.scrollTop > 0 || ev.target.closest('input,select,textarea,.stars')) return;
     y0 = ev.touches[0].clientY; x0 = ev.touches[0].clientX;
   }, { passive: true });
   sheet.addEventListener('touchmove', ev => {
