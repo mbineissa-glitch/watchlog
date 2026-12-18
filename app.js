@@ -81,6 +81,13 @@ async function loadCollection(id) {
   collections[id] = (d.parts || []).map(r => toLite(r, 'movie')).filter(Boolean).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
   return collections[id];
 }
+const related = {}; // key -> similar titles from TMDB
+async function loadRelated(key) {
+  if (related[key]) return related[key];
+  const [media, id] = split(key), d = await tm('/' + media + '/' + id + '/recommendations');
+  related[key] = (d.results || []).map(r => toLite(r, media)).filter(Boolean).slice(0, 8);
+  return related[key];
+}
 async function loadSeason(key, n) {
   const sk = key + ':' + n; if (seasons[sk]) return seasons[sk];
   const id = split(key)[1], d = await tm('/tv/' + id + '/season/' + n);
@@ -283,6 +290,7 @@ async function openTitle(key) {
     if (cur === key) vSheet(true); paintView();
     const col = extra[key] && extra[key].col;
     if (col) { try { await loadCollection(col.id); if (cur === key) vSheet(true); } catch (err) { /* the film still works without its collection */ } }
+    if (!col) loadRelated(key).then(() => { if (cur === key) vSheet(true); }, () => {});
     if (isSeries(m) && m.s.length && released(m)) {
       const p = nextPos(mine[key], m), n = p ? p.n : m.s[m.s.length - 1].n;
       openS.add(key + ':' + n); if (cur === key) vSheet(true);
@@ -337,6 +345,8 @@ function vSheet(soft) {
       h += `<div class="sec" style="margin:24px 0 0"><h2>${esc(x.col.name)} <small>${seenN} of ${parts.length} watched</small></h2><div class="grid">${parts.map(o => card(keyOf(o.media, o.id), o, true)).join('')}</div></div>`;
     } else if (!parts) h += `<p class="meta" style="margin-top:20px">Loading ${esc(x.col.name)}…</p>`;
   }
+  if (!x.col && related[key] && related[key].length)
+    h += `<div class="sec" style="margin:24px 0 0"><h2>Related titles <small>similar picks from TMDB</small></h2><div class="grid">${related[key].map(o => card(keyOf(o.media, o.id), o, true)).join('')}</div></div>`;
   $('#sheet-body').innerHTML = h; $('#scrim').hidden = false;
 }
 
