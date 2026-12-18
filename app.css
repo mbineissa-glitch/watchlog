@@ -69,6 +69,23 @@ a.btn.pri{color:var(--bg)}a.btn.on{color:var(--accent)}
 .crow .info b .pill.done{color:var(--good)}
 .crow .bar{margin-top:6px;height:6px}
 .crow .btn{min-height:44px;white-space:nowrap}
+.urow .rst,.ms.rst{display:block;font-weight:600}
+.rst.done{color:var(--good)}.rst.in{color:var(--accent)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 14px}
+.seg .btn{position:relative}.seg .btn small{font-weight:500;color:var(--muted)}
+.seg .dot{position:absolute;top:-6px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:var(--anime);color:#fff;font:600 11px/18px var(--body);text-align:center;padding:0 5px}
+.thread{display:flex;flex-direction:column;gap:12px;max-width:640px}
+.msg{max-width:88%;display:flex;flex-direction:column;gap:3px}
+.msg.me{align-self:flex-end;align-items:flex-end}.msg.them{align-self:flex-start}
+.msg .mw{font-size:12px;color:var(--muted);padding:0 4px}
+.msg .bub{background:var(--surface);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:9px 11px 10px 9px;min-width:210px}
+.msg.me .bub{border-radius:14px 14px 4px 14px;border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--surface))}
+.msg .mt{display:grid;grid-template-columns:40px 1fr;gap:10px;align-items:center;cursor:pointer}
+.msg .mt b{display:block;line-height:1.25;overflow-wrap:anywhere;margin-bottom:4px}
+.msg .mn{margin:8px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.msg .ms{font-size:13px;color:var(--muted);margin-top:7px}
+.msg .ms.done{color:var(--good)}.msg .ms.in{color:var(--accent)}
+.msg .acts{margin:8px 0 0}.msg .acts .btn{min-height:34px;padding:4px 12px}
 .av{width:40px;height:40px;border-radius:50%;background:var(--line);display:grid;place-items:center;font:800 20px/1 var(--display);justify-self:center}
 .urow .when{font:800 18px/1.1 var(--display);text-transform:uppercase;color:var(--accent);display:block}
 

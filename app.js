@@ -517,7 +517,7 @@ function vSheet(soft) {
   }
   if (social.friends.length) h += `<button class="btn${recOpen ? ' on' : ''}" data-act="rectog">Recommend</button>`;
   h += '</div>';
-  if (recOpen && social.friends.length) h += `<div class="recbox srow"><label class="fine" for="rec-note" style="margin:0">Add a note (optional), then pick a friend</label><input id="rec-note" maxlength="280" autocomplete="off" style="width:100%;min-height:38px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;margin:6px 0"><div class="acts" style="margin:0">${social.friends.map(id => `<button class="btn pri" data-act="recsend" data-id="${id}" data-key="${key}">Send to ${esc(nameOf(id))}</button>`).join('')}</div></div>`;
+  if (recOpen && social.friends.length) h += `<div class="recbox srow"><label class="fine" for="rec-note" style="margin:0">Add a note (optional), then pick a friend</label><input id="rec-note" maxlength="280" autocomplete="off" style="width:100%;min-height:38px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;margin:6px 0"><div class="acts" style="margin:0">${social.friends.map(id => social.recAll.some(r => r.from_user === user.id && r.to_user === id && recKey(r) === key) ? `<button class="btn" disabled>✓ Sent to ${esc(nameOf(id))}</button>` : `<button class="btn pri" data-act="recsend" data-id="${id}" data-key="${key}">Send to ${esc(nameOf(id))}</button>`).join('')}</div></div>`;
   if (rel && !ser) h += `<div class="rate" role="group" aria-label="Your rating"><span>Rate</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button class="${e.r === n ? 'on' : ''}" data-act="rate" data-key="${key}" data-n="${n}" aria-pressed="${e.r === n}">${n}</button>`).join('')}</div>`;
   if (rel && ser) h += m.s.map(sn => {
     const n = sn.n, c = sn.c, ws = watchedSet(e, n), w = Math.min(c, ws.length), sr = Number(e.s && e.s[n] && e.s[n].r) || 0, name = m.s.length === 1 ? 'Episodes' : 'Season ' + n;
@@ -590,7 +590,7 @@ function vAuth() {
   });
 }
 function vWho() {
-  const w = $('#who'), n = social.incoming.length + social.recs.length;
+  const w = $('#who'), n = social.incoming.length + recInbox().length;
   document.body.classList.toggle('signed-in', !!user || (!authReady && cached));
   document.querySelectorAll('.tabbar .dot').forEach(d => { d.hidden = !n; d.textContent = n || ''; });
   if (!sb) { put(w, ''); return; }
@@ -692,9 +692,42 @@ async function importGo() {
 
 /* ---------- profile, friends, recommendations ---------- */
 let editName = false, profile = null, friendId = null, recOpen = false, socialMsg = '';
-const social = { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] };
+const social = { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recAll: [] };
+// ---- recommendations between friends: an inbox, a log of what you sent, and one thread per friend
+const REC_COLS = 'id,from_user,to_user,media,tmdb_id,title,poster,kind,note,created_at';
+let recMore = false;
+const recKey = r => keyOf(r.media, r.tmdb_id);
+const recLite = r => ({ t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' });
+const recAcked = r => { const e = mine[recKey(r)]; return !!(e && Array.isArray(e.rk) && e.rk.includes(r.id)); };   // I added it or tapped "Got it"; kept in my own list entry so it follows me across devices
+const recInbox = () => user ? social.recAll.filter(r => r.to_user === user.id && !recAcked(r)) : [];
+const recSent = () => user ? social.recAll.filter(r => r.from_user === user.id) : [];
+const recWith = id => social.recAll.filter(r => r.from_user === id || r.to_user === id);
+function recWhen(r) {
+  const d = new Date(r.created_at || ''); if (isNaN(d)) return '';
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), n = Math.round((day(new Date()) - day(d)) / DAY);
+  return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', d.getFullYear() === new Date().getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function recStatus(r) {   // what the person who received it has done with the title since
+  const mineToo = r.to_user === user.id, e = mineToo ? mine[recKey(r)] : (frEntries[r.to_user] || {})[recKey(r)], who = mineToo ? 'You' : nameOf(r.to_user);
+  if (!mineToo && !social.friends.includes(r.to_user)) return { c: '', t: 'Sent' };
+  if (!e || !e.m) return { c: '', t: mineToo ? 'Not in your list yet' : 'Not added yet' };
+  const st = stateOf(e, e.m), rt = rating(e, e.m);
+  if (st === 'done') return { c: 'done', t: who + ' watched it' + (rt ? ' · ★ ' + fmtR(rt) : '') };
+  if (st === 'watching') return { c: 'done', t: who + (mineToo ? ' are' : ' is') + ' on ' + seen(e, e.m) + ' of ' + totalEps(e.m) };
+  return { c: 'in', t: mineToo ? 'In your list' : 'In ' + who + '\u2019s list' };
+}
+const recBtns = r => { const key = recKey(r);   // what I can do with a title someone sent me
+  return recAcked(r) ? '' : mine[key] ? `<button class="btn pri" data-act="recgot" data-key="${key}" data-id="${r.id}">Got it</button>`
+    : `<button class="btn pri" data-act="recadd" data-key="${key}" data-id="${r.id}">Add</button><button class="btn" data-act="recdel" data-id="${r.id}">Dismiss</button>`; };
+async function loadRecs() {
+  if (!sb || !user) return;
+  const me = user.id, rc = await sb.from('recs').select(REC_COLS).order('created_at', { ascending: false });
+  if (!user || user.id !== me || rc.error) return;
+  social.recAll = (rc.data || []).filter(r => r.from_user === me || r.to_user === me);
+  paint(true);
+}
 let frEntries = {}; // friend id -> { key -> entry }
-const ffilt = { st: 'all', fresh: false };
+const ffilt = { st: 'all', fresh: false, tab: 'list' };
 const unseenByMe = key => { const e = mine[key]; return !e || !e.m || stateOf(e, e.m) === 'none'; };   // not in my list, or only flagged
 const nameOf = id => { const p = social.names[id]; return p ? (p.display_name || '@' + p.username) : 'Someone'; };
 async function fetchEntries(uid) {
@@ -718,15 +751,15 @@ async function loadSocial() {
   const ids = new Set(), friends = new Set(), incoming = [], outgoing = [];
   (f.data || []).forEach(r => { const other = r.requester === me ? r.addressee : r.requester; ids.add(other);
     if (r.status === 'accepted') friends.add(other); else if (r.addressee === me) incoming.push(other); else outgoing.push(other); });
-  const rc = await sb.from('recs').select('id,from_user,media,tmdb_id,title,poster,kind,note').eq('to_user', me).order('created_at', { ascending: false });
-  const recs = rc.data || []; recs.forEach(r => ids.add(r.from_user));
+  const rc = await sb.from('recs').select(REC_COLS).order('created_at', { ascending: false });
+  const recs = (rc.data || []).filter(r => r.from_user === me || r.to_user === me); recs.forEach(r => { ids.add(r.from_user); ids.add(r.to_user); });
   const names = {};
   if (ids.size) { const n = await sb.from('profiles').select('id,username,display_name').in('id', [...ids]); (n.data || []).forEach(x => { names[x.id] = x; }); }
   const fe = {};
   for (const id of friends) { const r = await fetchEntries(id); fe[id] = r.all; }
   if (!user || user.id !== me) return;
   social.friends = [...friends]; social.incoming = incoming.filter(i => !friends.has(i)); social.outgoing = outgoing.filter(i => !friends.has(i));
-  social.recs = recs; social.names = names; frEntries = fe; social.ready = true;
+  social.recAll = recs; social.names = names; frEntries = fe; social.ready = true;
   paint(true);
 }
 function statsOf(list) {
@@ -761,14 +794,19 @@ function vProfile() {
         <div class="acts" style="margin:0"><button class="btn pri" type="submit">Send request</button></div></form>`;
       if (social.incoming.length) fr += '<div class="ulist" style="margin-bottom:10px">' + social.incoming.map(id => `<div class="urow"><span class="av" aria-hidden="true">${esc(nameOf(id).replace(/^@/, '').slice(0, 1).toUpperCase())}</span><div class="info"><b>${esc(nameOf(id))}</b><span class="nt">wants to be friends</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="fraccept" data-id="${id}">Accept</button><button class="btn" data-act="frremove" data-id="${id}">Decline</button></span></div>`).join('') + '</div>';
       if (social.friends.length) fr += '<div class="ulist">' + social.friends.map(id => { const st = statsOf(listOf(frEntries[id]));
-        return `<div class="urow"><span class="av" aria-hidden="true">${esc(nameOf(id).replace(/^@/, '').slice(0, 1).toUpperCase())}</span><div class="info" data-act="friend" data-id="${id}"><b>${esc(nameOf(id))}</b><span class="nt">${st.done} completed · ${fmtTime(st.min)} watched</span></div><button class="btn" data-act="friend" data-id="${id}">View list</button></div>`; }).join('') + '</div>';
+        return `<div class="urow"><span class="av" aria-hidden="true">${esc(nameOf(id).replace(/^@/, '').slice(0, 1).toUpperCase())}</span><div class="info" data-act="friend" data-id="${id}"><b>${esc(nameOf(id))}</b><span class="nt">${st.done} completed · ${fmtTime(st.min)} watched</span></div><button class="btn" data-act="friend" data-id="${id}">Open</button></div>`; }).join('') + '</div>';
       else if (!social.incoming.length) fr += '<p class="empty">No friends yet. Ask your friend for his username and send a request. Friends can see each other\u2019s lists and ratings.</p>';
       if (social.outgoing.length) fr += '<p class="meta">Waiting for: ' + social.outgoing.map(id => `${esc(nameOf(id))} <button class="btn" data-act="frremove" data-id="${id}" style="min-height:30px;padding:2px 8px">Cancel</button>`).join(' ') + '</p>';
       fr += '</div>';
-      const rc = `<div class="sec"><h2>Recommended to you <small>${social.recs.length || ''}</small></h2>${social.recs.length ? '<div class="ulist">' + social.recs.map(r => { const key = keyOf(r.media, r.tmdb_id), o = { t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' };
-        return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">From ${esc(nameOf(r.from_user))}${r.note ? ': ' + esc(r.note) : ''}</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="recadd" data-key="${key}" data-id="${r.id}">Add</button><button class="btn" data-act="recdel" data-id="${r.id}">Dismiss</button></span></div>`; }).join('') + '</div>'
-        : '<p class="empty">Nothing yet. When a friend recommends a title, it shows up here.</p>'}</div>`;
-      h += (social.recs.length ? rc : '') + fr + (social.recs.length ? '' : rc) + nameForm;
+      const inbox = recInbox(), sent = recSent();
+      const rc = `<div class="sec"><h2>Recommended to you <small>${inbox.length || ''}</small></h2>${inbox.length ? '<div class="ulist">' + inbox.map(r => { const key = recKey(r), o = recLite(r);
+        return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">From ${esc(nameOf(r.from_user))}${r.note ? ': ' + esc(r.note) : ''}${mine[key] ? ' · already in your list' : ''}</span></div><span class="acts" style="margin:0">${recBtns(r)}</span></div>`; }).join('') + '</div>'
+        : `<p class="empty">Nothing new. When a friend recommends a title, it shows up here.</p>`}</div>`;
+      const sn = sent.length ? `<div class="sec" id="rec-sent"><h2>You recommended <small>${sent.length}</small></h2><div class="ulist">` + sent.slice(0, recMore ? sent.length : 5).map(r => { const key = recKey(r), o = recLite(r), st = recStatus(r);
+        return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">To ${esc(nameOf(r.to_user))} · ${esc(recWhen(r))}${r.note ? ' · \u201c' + esc(r.note) + '\u201d' : ''}</span><span class="nt rst ${st.c}">${esc(st.t)}</span></div>`
+          + (social.friends.includes(r.to_user) ? `<button class="btn" data-act="friend" data-id="${r.to_user}" data-tab="recs" aria-label="Open the thread with ${esc(nameOf(r.to_user))}">Thread</button>` : '<span></span>') + '</div>'; }).join('') + '</div>'
+        + (sent.length > 5 ? `<div class="acts" style="margin-bottom:0"><button class="btn" data-act="recmore">${recMore ? 'Show fewer' : 'View all ' + sent.length}</button></div>` : '') + '</div>' : '';
+      h += (inbox.length ? rc : '') + fr + (inbox.length ? '' : rc) + sn + nameForm;
     }
   }
   h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
@@ -792,13 +830,21 @@ function vFriend() {
   if (ffilt.fresh) l = l.filter(x => unseenByMe(x.key));
   l.sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
   const chip = (v, t) => `<button class="chip${ffilt.st === v ? ' on' : ''}" data-act="ffilt" data-k="${v}">${t}</button>`;
+  const th = recWith(friendId).slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))), fn = nameOf(friendId), wait = th.filter(r => r.to_user === user.id && !recAcked(r)).length;
+  const tiles = `<div class="tiles"><div class="tile big"><div><span>Screen time</span><b>${fmtTime(s.min)}</b></div></div><div class="tile"><b>${s.done}</b><span>Completed</span></div><div class="tile"><b>${s.films}</b><span>Films</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes</span></div>
+    <div class="tile"><b>${s.avg ? fmtR(s.avg) : '–'}</b><span>Avg rating</span></div><div class="tile"><b>${both}</b><span>Both completed</span></div></div>`;
+  const thread = th.length ? '<div class="thread">' + th.map(r => { const key = recKey(r), o = recLite(r), me = r.from_user === user.id, st = recStatus(r);
+    return `<div class="msg ${me ? 'me' : 'them'}"><div class="mw">${me ? 'You' : esc(fn)} · ${esc(recWhen(r))}</div><div class="bub"><div class="mt" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o, 1)}<div><b>${esc(o.t)}</b><span class="pill ${o.k}">${KIND[o.k]}</span></div></div>`
+      + (r.note ? `<p class="mn">${esc(r.note)}</p>` : '') + `<div class="ms rst ${st.c}">${esc(st.t)}</div>`
+      + (me ? `<div class="acts"><button class="btn" data-act="recdel" data-id="${r.id}" aria-label="Unsend ${esc(o.t)}">Unsend</button></div>` : recBtns(r) ? `<div class="acts">${recBtns(r)}</div>` : '') + '</div></div>'; }).join('') + '</div>'
+    : `<p class="empty">No recommendations between you and ${esc(fn)} yet.</p>`;
   el.innerHTML = `<div class="acts" style="margin-top:0"><a class="btn" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center">‹ Profile</a></div>
     <div class="sec"><h2>${esc(nameOf(friendId))}</h2>
-    <div class="tiles"><div class="tile big"><div><span>Screen time</span><b>${fmtTime(s.min)}</b></div></div><div class="tile"><b>${s.done}</b><span>Completed</span></div><div class="tile"><b>${s.films}</b><span>Films</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes</span></div>
-    <div class="tile"><b>${s.avg ? fmtR(s.avg) : '–'}</b><span>Avg rating</span></div><div class="tile"><b>${both}</b><span>Both completed</span></div></div></div>
-    <div class="sec"><div class="chips" style="margin-bottom:8px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
+    ${ffilt.tab === 'recs' ? '' : tiles}</div>
+    <div class="seg" role="tablist"><button class="btn${ffilt.tab !== 'recs' ? ' on' : ''}" role="tab" aria-selected="${ffilt.tab !== 'recs'}" data-act="ftab" data-k="list">List</button><button class="btn${ffilt.tab === 'recs' ? ' on' : ''}" role="tab" aria-selected="${ffilt.tab === 'recs'}" data-act="ftab" data-k="recs">Recommendations${th.length ? ' <small>' + th.length + '</small>' : ''}${wait ? '<i class="dot">' + wait + '</i>' : ''}</button></div>
+    ${ffilt.tab === 'recs' ? `<div class="sec">${thread}<p class="fine" style="margin-top:10px">To send one, open any title and tap Recommend.</p></div>` : `    <div class="sec"><div class="chips" style="margin-bottom:8px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
     <div class="acts" style="margin:0 0 12px"><button class="btn${ffilt.fresh ? ' pri' : ''}" data-act="ffresh" aria-pressed="${ffilt.fresh}">${ffilt.fresh ? '✓ ' : ''}Only what I haven\u2019t seen (${freshN})</button></div>
-    ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : `<p class="empty">${ffilt.fresh ? 'Nothing new here: you have seen or started everything in this view.' : 'Nothing here yet.'}</p>`}</div>
+    ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : `<p class="empty">${ffilt.fresh ? 'Nothing new here: you have seen or started everything in this view.' : 'Nothing here yet.'}</p>`}</div>`}
     <div class="acts"><button class="btn" data-act="frremove" data-id="${friendId}">Remove friend</button></div>`;
 }
 function friendLines(key) {
@@ -809,6 +855,9 @@ function friendLines(key) {
     const what = s === 'done' ? 'watched it' : s === 'watching' ? 'is on ' + seen(e, m) + ' of ' + totalEps(m) : e.f ? 'flagged it' : '';
     if (what) out.push(`<div class="meta"><b>${esc(nameOf(id))}</b> ${what}${r ? ' · ★ ' + fmtR(r) : ''}</div>`);
   }
+  if (user) for (const r of social.recAll) if (recKey(r) === key) out.push(r.from_user === user.id
+    ? `<div class="meta">You recommended this to <b>${esc(nameOf(r.to_user))}</b> · ${esc(recWhen(r))}${r.note ? ' · \u201c' + esc(r.note) + '\u201d' : ''}</div>`
+    : `<div class="meta"><b>${esc(nameOf(r.from_user))}</b> recommended this to you${r.note ? ': \u201c' + esc(r.note) + '\u201d' : ''}</div>`);
   return out.join('');
 }
 async function socialAct(act, b) {
@@ -840,16 +889,17 @@ async function socialAct(act, b) {
     await sb.from('friendships').delete().eq('requester', me).eq('addressee', id);
     await sb.from('friendships').delete().eq('requester', id).eq('addressee', me);
     if (friendId === id) { friendId = null; location.hash = 'profile'; } say('Removed.');
-  } else if (act === 'recdel' || act === 'recadd') {
-    await sb.from('recs').delete().eq('id', Number(id));
-    if (act === 'recadd') say('Added to your list, flagged to watch.');
+  } else if (act === 'recdel') {
+    const r = await sb.from('recs').delete().eq('id', Number(id));
+    toast(r.error ? 'Couldn\u2019t remove it: ' + r.error.message : 'Removed.');
+    await loadRecs(); return;
   } else if (act === 'recsend') {
     const key = b.dataset.key, m = metaOf(key) || lite[key]; if (!m) return; const [media, tid] = split(key);
     const note = ($('#rec-note') ? $('#rec-note').value : '').trim().slice(0, 280);
     const r = await sb.from('recs').insert({ from_user: me, to_user: id, media, tmdb_id: tid, title: m.t, poster: m.p || '', kind: m.k, note });
     recOpen = false;
-    toast(r.error ? (r.error.code === '23505' ? 'You already recommended this to ' + nameOf(id) + '.' : 'Couldn\u2019t send: ' + r.error.message) : 'Recommended to ' + nameOf(id) + '.');
-    if (cur) vSheet(); return;
+    toast(r.error ? (r.error.code === '23505' ? 'You already recommended this to ' + nameOf(id) + '.' : 'Couldn\u2019t send: ' + r.error.message) : 'Recommended to ' + nameOf(id) + '. It is saved under Profile.');
+    await loadRecs(); if (cur) vSheet(); return;
   }
   const a = document.activeElement; if (a && a.blur) a.blur();
   await loadSocial();
@@ -877,7 +927,8 @@ async function mutate(key, fn) {
   if (!e.f) delete e.f; if (!e.w) delete e.w; if (!e.r) delete e.r;
   if (e.s) { for (const k in e.s) { const x = e.s[k]; delete x.e; if (!x.w || !x.w.length) delete x.w; if (!x.r) delete x.r; if (!Object.keys(x).length) delete e.s[k]; } if (!Object.keys(e.s).length) delete e.s; }
   delete e.u; delete e.m;
-  if (Object.keys(e).length) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
+  if (e.rk && !e.rk.length) delete e.rk;
+  if (Object.keys(e).some(k => k !== 'rk')) { e.u = Date.now(); e.m = m; mine[key] = e; } else delete mine[key];
   save(key); paint();
 }
 const seasonOf = (e, n) => { e.s = e.s || {}; e.s[n] = e.s[n] || {}; return e.s[n]; };
@@ -960,7 +1011,7 @@ document.addEventListener('click', ev => {
     const done = stateOf(e, m) === 'done';
     outSeasons(m).forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
   });
-  else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
+  else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; ffilt.tab = b.dataset.tab || 'list'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
   else if (act === 'gofy') { disc.k = 'foryou'; disc.q = ''; $('#q').value = ''; disc.items = []; if (view === 'discover') loadDiscover(true); }
   else if (act === 'fyall') { fyOpen[b.dataset.k] = !fyOpen[b.dataset.k]; vDiscover(); }
@@ -970,7 +1021,10 @@ document.addEventListener('click', ev => {
   else if (act === 'rectog') { recOpen = !recOpen; vSheet(); }
   else if (act === 'editname') { editName = !editName; vProfile(); }
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
-  else if (act === 'recadd') { const k = b.dataset.key; (mine[k] ? Promise.resolve() : mutate(k, e => { e.f = 1; })).then(() => socialAct('recadd', b)); }
+  else if (act === 'recadd' || act === 'recgot') { const k = b.dataset.key, rid = Number(b.dataset.id), fresh = !mine[k];   // the recommendation stays in the thread; my list entry remembers I dealt with it
+    mutate(k, e => { if (fresh) e.f = 1; e.rk = [...new Set([...(Array.isArray(e.rk) ? e.rk : []), rid])]; }).then(() => { if (fresh && mine[k]) toast('Added to your list, flagged to watch.'); }); }
+  else if (act === 'ftab') { ffilt.tab = b.dataset.k; vFriend(); }
+  else if (act === 'recmore') { recMore = !recMore; vProfile(); if (!recMore) { const el = document.getElementById('rec-sent'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); } }
   else if (['fraccept', 'frremove', 'recdel', 'recsend'].includes(act)) socialAct(act, b);
   else if (act === 'goto') { lf.k = 'all'; lf.st = b.dataset.st || 'all'; lf.sort = b.dataset.sort || 'recent'; $('#l-status').value = lf.st; $('#l-sort').value = lf.sort; }
   else if (act === 'impfind') importFind();
@@ -982,7 +1036,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
-  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card, .mt')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
 });
 document.addEventListener('change', ev => {
   const el = ev.target, ds = el.dataset;
@@ -1058,7 +1112,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
 setupNotice();
 route();
 if (sb) {
-  const signedOut = () => { fyReset(); mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; dropCache(); Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] }); };
+  const signedOut = () => { fyReset(); mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; dropCache(); Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recAll: [] }); };
   sb.auth.onAuthStateChange((event, session) => {
     const u = session ? session.user : null, first = !authReady;
     authReady = true;
