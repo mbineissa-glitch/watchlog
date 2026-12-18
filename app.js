@@ -70,8 +70,16 @@ async function fetchMeta(media, id) {
   const old = (metaCache[key] || (mine[key] && mine[key].m) || {}).s || [];
   (m.s || []).forEach(s => { const o = old.find(x => x.n === s.n); if (o && o.rt) s.rt = o.rt; });
   metaCache[key] = m;
-  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0 };
+  const bc = d.belongs_to_collection;
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null };
   return m;
+}
+const collections = {}; // collection id -> films in release order
+async function loadCollection(id) {
+  if (collections[id]) return collections[id];
+  const d = await tm('/collection/' + id);
+  collections[id] = (d.parts || []).map(r => toLite(r, 'movie')).filter(Boolean).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+  return collections[id];
 }
 async function loadSeason(key, n) {
   const sk = key + ':' + n; if (seasons[sk]) return seasons[sk];
@@ -265,7 +273,7 @@ function vUpcoming() {
 
 /* ---------- title sheet ---------- */
 async function openTitle(key) {
-  authMode = null; cur = key; vSheet();
+  authMode = null; cur = key; vSheet(); $('#sheet').scrollTop = 0;
   const [media, id] = split(key);
   if (!hasTmdb) return;
   try {
@@ -273,6 +281,8 @@ async function openTitle(key) {
     const e = mine[key];
     if (e && user) { const old = JSON.stringify(Object.assign({}, e.m, { at: 0 })); if (old !== JSON.stringify(Object.assign({}, m, { at: 0 }))) { e.m = m; save(key); } else e.m = m; }
     if (cur === key) vSheet(true); paintView();
+    const col = extra[key] && extra[key].col;
+    if (col) { try { await loadCollection(col.id); if (cur === key) vSheet(true); } catch (err) { /* the film still works without its collection */ } }
     if (isSeries(m) && m.s.length && released(m)) {
       const p = nextPos(mine[key], m), n = p ? p.n : m.s[m.s.length - 1].n;
       openS.add(key + ':' + n); if (cur === key) vSheet(true);
@@ -320,6 +330,13 @@ function vSheet(soft) {
       <div class="bar ${m.k}"><i style="width:${Math.round(w / c * 100)}%"></i></div>${list}</div>`;
   }).join('');
   if (rel && (ser || m.min)) h += `<p class="fine">Screen time counted: ${fmtTime(minutes(e, m))}${ser ? '' : ''}.</p>`;
+  if (x.col) {
+    const parts = collections[x.col.id];
+    if (parts && parts.length > 1) {
+      const seenN = parts.filter(o => { const pe = mine[keyOf(o.media, o.id)]; return pe && pe.w; }).length;
+      h += `<div class="sec" style="margin:24px 0 0"><h2>${esc(x.col.name)} <small>${seenN} of ${parts.length} watched</small></h2><div class="grid">${parts.map(o => card(keyOf(o.media, o.id), o, true)).join('')}</div></div>`;
+    } else if (!parts) h += `<p class="meta" style="margin-top:20px">Loading ${esc(x.col.name)}…</p>`;
+  }
   $('#sheet-body').innerHTML = h; $('#scrim').hidden = false;
 }
 
