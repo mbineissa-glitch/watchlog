@@ -523,7 +523,7 @@ async function importGo() {
 }
 
 /* ---------- profile, friends, recommendations ---------- */
-let profile = null, friendId = null, recOpen = false, socialMsg = '';
+let editName = false, profile = null, friendId = null, recOpen = false, socialMsg = '';
 const social = { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] };
 let frEntries = {}; // friend id -> { key -> entry }
 const ffilt = { st: 'all' };
@@ -577,12 +577,13 @@ function vProfile() {
   if (!social.ready) h += '<p class="empty">Loading your profile…</p>';
   else if (!social.ok) h += '<div class="sec"><h2>Friends</h2><p class="empty">Friends need one more setup step in Supabase: run the friends SQL script, then reload this page.</p></div>';
   else {
-    const nameForm = `<div class="sec"><h2>${profile ? 'Edit your name' : 'Choose a username'}</h2>
+    const nameEdit = `<div class="sec"><h2>${profile ? 'Edit your name' : 'Choose a username'}</h2>
       <form class="form" id="profform" novalidate>
         <label>Username <span class="fine" style="margin:0;font-weight:400">3 to 20 lowercase letters, numbers or _. Friends use it to find you.</span><input id="pf-user" maxlength="20" autocomplete="off" autocapitalize="none" value="${esc(profile ? profile.username : '')}"></label>
         <label>Display name<input id="pf-name" maxlength="40" autocomplete="off" value="${esc(profile ? profile.display_name : '')}"></label>
-        <div class="acts" style="margin:0"><button class="btn pri" type="submit">${profile ? 'Save' : 'Create profile'}</button></div>
+        <div class="acts" style="margin:0"><button class="btn pri" type="submit">${profile ? 'Save' : 'Create profile'}</button>${profile ? '<button class="btn" type="button" data-act="editname">Cancel</button>' : ''}</div>
       </form></div>`;
+    const nameForm = profile && !editName ? `<div class="sec"><h2>Your name</h2><div class="urow"><span class="av" aria-hidden="true">${esc((profile.display_name || profile.username).slice(0, 1).toUpperCase())}</span><div class="info" style="cursor:default"><b>${esc(profile.display_name || profile.username)}</b><span class="nt">@${esc(profile.username)}</span></div><button class="btn" data-act="editname">Edit</button></div></div>` : nameEdit;
     if (!profile) h += nameForm;
     else {
       let fr = '';
@@ -646,7 +647,7 @@ async function socialAct(act, b) {
     if (!/^[a-z0-9_]{3,20}$/.test(username)) { say('Usernames are 3 to 20 lowercase letters, numbers or _.'); return; }
     const r = profile ? await sb.from('profiles').update({ username, display_name }).eq('id', me) : await sb.from('profiles').insert({ id: me, username, display_name });
     if (r.error) { say(r.error.code === '23505' ? 'That username is taken. Try another.' : 'Couldn\u2019t save: ' + r.error.message); return; }
-    say('Profile saved.');
+    editName = false; say('Profile saved.');
   } else if (act === 'addfriend') {
     const username = $('#fr-user').value.trim().toLowerCase().replace(/^@/, '');
     if (!username) { say('Type your friend\u2019s username first.'); return; }
@@ -790,6 +791,7 @@ document.addEventListener('click', ev => {
   else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
   else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
   else if (act === 'rectog') { recOpen = !recOpen; vSheet(); }
+  else if (act === 'editname') { editName = !editName; vProfile(); }
   else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
   else if (act === 'recadd') { const k = b.dataset.key; (mine[k] ? Promise.resolve() : mutate(k, e => { e.f = 1; })).then(() => socialAct('recadd', b)); }
   else if (['fraccept', 'frremove', 'recdel', 'recsend'].includes(act)) socialAct(act, b);
