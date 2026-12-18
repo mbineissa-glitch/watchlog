@@ -71,6 +71,7 @@ a.btn.pri{color:var(--bg)}a.btn.on{color:var(--accent)}
 .crow .btn{min-height:44px;white-space:nowrap}
 .urow .rst,.ms.rst{display:block;font-weight:600}
 .rst.done{color:var(--good)}.rst.in{color:var(--accent)}
+.poster .sc b{font-weight:700;font-size:.72em;letter-spacing:.04em;margin-left:4px;opacity:.75}
 .sl .as{font-weight:600;font-size:13px;color:var(--muted);margin-left:6px;white-space:nowrap}.sl .as i{font-style:normal;color:#f5c518}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 14px}
 .seg .btn{position:relative}.seg .btn small{font-weight:500;color:var(--muted)}
