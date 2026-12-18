@@ -3,6 +3,6 @@
 // TMDB_API_KEY comes from themoviedb.org > Settings > API.
 window.WATCHLOG_CONFIG = {
   SUPABASE_URL: "https://wtjrjufcozxijzpavpkw.supabase.co",
-  SUPABASE_KEY: "",
+  SUPABASE_KEY: "sb_publishable_lCBhPhqKwIqoAlxB0QyocA_cji1QU2p",
   TMDB_API_KEY: ""
 };
