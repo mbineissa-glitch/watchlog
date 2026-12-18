@@ -94,10 +94,21 @@ function provOf(d) {
   const stream = pick(r.flatrate, r.free, r.ads).slice(0, 6), rent = pick(r.rent, r.buy).slice(0, 4);
   return { link: /^https:\/\/www\.themoviedb\.org\//.test(r.link || '') ? r.link : '', stream, rent };
 }
-function trailerOf(d) {
-  const v = ((d.videos || {}).results || []).filter(x => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || ''));
-  const t = v.find(x => x.type === 'Trailer' && x.official) || v.find(x => x.type === 'Trailer') || v.find(x => x.type === 'Teaser');
-  return t ? t.key : '';
+function trailerOf(d, oldest) {   // a trailer before a teaser, official before fan-made, then the newest (or the oldest, to avoid spoilers)
+  const rank = x => (x.type === 'Trailer' ? 2 : 1) * 2 + (x.official ? 1 : 0), when = x => String(x.published_at || '');
+  const v = ((d.videos || {}).results || []).filter(x => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || '') && (x.type === 'Trailer' || x.type === 'Teaser'))
+    .sort((a, b) => rank(b) - rank(a) || (oldest ? when(a).localeCompare(when(b)) : when(b).localeCompare(when(a))));
+  return v.length ? v[0].key : '';
+}
+async function seasonTrailer(key, m) {   // shows: the trailer of the season you are on, or of the latest season if you have not started or have finished
+  const x = extra[key] || (extra[key] = {}); if (x.yt !== undefined || !isSeries(m)) return;
+  try { await loadExtras(key); } catch (err) { /* falls back below */ }
+  if (x.yt !== undefined) return;
+  const e = mine[key], watching = !!e && stateOf(e, m) === 'watching', p = watching ? nextPos(e, m) : null, n = p ? p.n : (m.s.length ? m.s[m.s.length - 1].n : 0);
+  let yt = '', sn = 0;
+  if (n && m.s.length > 1) { try { yt = trailerOf({ videos: await tm('/tv/' + split(key)[1] + '/season/' + n + '/videos') }); if (yt) sn = n; } catch (err) { /* use the show's own */ } }
+  x.yt = yt || (watching ? x.ytOld : x.ytNew) || x.ytNew || ''; x.ytS = sn;
+  if (cur === key) vSheet(true);
 }
 async function fetchMeta(media, id) {
   const d = await tm('/' + media + '/' + id, media === 'tv' ? { append_to_response: 'external_ids' } : {});
@@ -118,7 +129,7 @@ async function fetchMeta(media, id) {
   (m.s || []).forEach(s => { const o = old.find(x => x.n === s.n); if (o && o.rt) s.rt = o.rt; });
   metaCache[key] = m;
   const bc = d.belongs_to_collection;
-  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: (extra[key] || {}).wp, yt: (extra[key] || {}).yt, wpErr: (extra[key] || {}).wpErr };
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: (extra[key] || {}).wp, yt: (extra[key] || {}).yt, wpErr: (extra[key] || {}).wpErr, ytS: (extra[key] || {}).ytS, ytNew: (extra[key] || {}).ytNew, ytOld: (extra[key] || {}).ytOld };
   return m;
 }
 const extrasP = {};   // key -> promise; streaming services and trailer, asked for only when a title is opened
@@ -126,7 +137,7 @@ function loadExtras(key) {
   if (extrasP[key]) return extrasP[key];
   const [media, id] = split(key), base = '/' + media + '/' + id;
   return (extrasP[key] = Promise.all([tm(base + '/watch/providers').catch(() => null), tm(base + '/videos').catch(() => null)]).then(([w, v]) => {
-    const x = extra[key] || (extra[key] = {}); x.wp = w ? provOf({ 'watch/providers': w }) : null; x.yt = v ? trailerOf({ videos: v }) : ''; x.wpErr = !w;
+    const x = extra[key] || (extra[key] = {}); x.wp = w ? provOf({ 'watch/providers': w }) : null; if (media === 'tv') { x.ytNew = v ? trailerOf({ videos: v }) : ''; x.ytOld = v ? trailerOf({ videos: v }, true) : ''; } else x.yt = v ? trailerOf({ videos: v }) : ''; x.wpErr = !w;
     if (!w || !v) delete extrasP[key];   // try again the next time the title is opened
   }));
 }
@@ -708,6 +719,7 @@ async function openTitle(key) {
     const e = mine[key]; let changed = false;
     if (e && user) { const old = JSON.stringify(Object.assign({}, e.m, { at: 0 })); if (old !== JSON.stringify(Object.assign({}, m, { at: 0 }))) { e.m = m; save(key); changed = true; } else e.m = m; }
     if (cur === key) vSheet(true); if (changed) paintView();
+    seasonTrailer(key, m);
     const col = extra[key] && extra[key].col;
     if (col) { try { await loadCollection(col.id); if (cur === key) vSheet(true); } catch (err) { /* the film still works without its collection */ } }
     if (!col) loadRelated(key).then(() => { if (cur === key) vSheet(true); }, () => {});
@@ -768,7 +780,7 @@ function vSheet(soft) {
   if (social.friends.length) h += `<button class="btn${recOpen ? ' on' : ''}" data-act="rectog">Recommend</button>`;
   const inl = Object.keys(e.l || {});
   if (user) h += `<button class="btn${listOpen || inl.length ? ' on' : ''}" data-act="ltog" aria-expanded="${listOpen}">☰ Lists${inl.length ? ' <small>' + inl.length + '</small>' : ''}</button>`;
-  if (x.yt) h += `<a class="btn" href="https://www.youtube.com/watch?v=${esc(x.yt)}" target="_blank" rel="noopener">▶ Trailer</a>`;
+  if (x.yt) h += `<a class="btn" href="https://www.youtube.com/watch?v=${esc(x.yt)}" target="_blank" rel="noopener">▶ Trailer${x.ytS ? ' · S' + x.ytS : ''}</a>`;
   else if (hasTmdb) h += `<button class="btn" disabled>${x.yt === undefined ? '▶ Trailer' : 'No trailer'}</button>`;   // the button keeps its place either way
   h += '</div>';
   if (listOpen && user) { const names = listNames();
