@@ -127,7 +127,9 @@ footer{color:var(--muted);font-size:12px;padding:0 0 40px}
 .epi .et{min-width:0;overflow-wrap:anywhere}
 .epi .ed{font-size:12px;color:var(--muted);white-space:nowrap}
 .epi:disabled{opacity:.5;cursor:default}
-.card .add{width:100%;margin-top:6px;min-height:34px;padding:6px 8px;font-size:14px}
+.cbtn{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.cbtn .btn{min-height:34px;padding:6px 4px;font-size:13px;min-width:0}
+@media (max-width:640px){.cbtn{grid-template-columns:1fr}}
 .x{float:right;border:0;background:none;font-size:26px;line-height:1;padding:4px 8px;color:var(--muted)}
 .fine{color:var(--muted);font-size:13px;margin-top:16px}
 .form{display:grid;gap:12px;max-width:420px}

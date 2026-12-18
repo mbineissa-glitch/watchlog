@@ -129,7 +129,8 @@ function card(key, o, add) {
   }
   return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(o.t)}">${poster(key, o)}`
     + `<div class="bar ${o.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(o.t)}</div><div class="cm">${esc(sub)}</div>`
-    + (add ? `<button class="btn add${e ? ' on' : ''}" data-act="add" data-key="${key}">${e ? '✓ In my list' : '+ Add'}</button>` : '') + '</article>';
+    + (add ? `<div class="cbtn"><button class="btn${e ? ' on' : ''}" data-act="add" data-key="${key}">${e ? '✓ In list' : '+ Add'}</button>`
+      + `<button class="btn${p >= 1 ? ' on' : ''}" data-act="cwatch" data-key="${key}" aria-pressed="${p >= 1}"${o.date && o.date > today() ? ' disabled' : ''} aria-label="${p >= 1 ? 'Unmark' : 'Mark'} ${esc(o.t)} as watched">${p >= 1 ? '✓ Watched' : 'Watched'}</button></div>` : '') + '</article>';
 }
 
 /* ---------- views ---------- */
@@ -228,7 +229,7 @@ function vList() {
   const by = { recent: (a, b) => (b.e.u || 0) - (a.e.u || 0), az: (a, b) => a.m.t.localeCompare(b.m.t), rate: (a, b) => rating(b.e, b.m) - rating(a.e, a.m), year: (a, b) => (b.m.y || 0) - (a.m.y || 0) };
   l.sort(by[lf.sort]);
   cnt.textContent = l.length + (l.length === 1 ? ' title' : ' titles');
-  g.innerHTML = l.length ? l.map(x => card(x.key, x.m)).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>';
+  g.innerHTML = l.length ? l.map(x => card(x.key, x.m, true)).join('') : '<p class="empty" style="grid-column:1/-1">Nothing here yet. Flag, watch or rate something in Discover and it lands in your list.</p>';
 }
 async function loadUpcoming() {
   if (up.loaded || !hasTmdb) return; up.loaded = true;
@@ -461,6 +462,12 @@ document.addEventListener('click', ev => {
   else if (act === 'sdone') seasonAll(key, n);
   else if (act === 'tog') { const sk = key + ':' + n; if (openS.has(sk)) { openS.delete(sk); vSheet(); } else { openS.add(sk); vSheet(); loadSeason(key, n).then(() => { if (cur === key) vSheet(); }, err => toast(err.message || 'Couldn\u2019t load episodes.')); } }
   else if (act === 'add') { if (mine[key]) openTitle(key); else mutate(key, e => { e.f = 1; }).then(() => { if (mine[key]) toast('Added to your list, flagged to watch.'); }); }
+  else if (act === 'cwatch') mutate(key, (e, m) => {
+    if (!released(m)) return;
+    if (!isSeries(m)) { e.w = e.w ? 0 : 1; return; }
+    const done = stateOf(e, m) === 'done';
+    m.s.forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
+  });
   else if (act === 'goadd') { location.hash = 'discover'; setTimeout(() => $('#q').focus(), 50); }
   else if (act === 'next') mutate(key, (e, m) => { const p = nextPos(e, m); if (!p) return; const sn = seasonOf(e, p.n); sn.w = watchedSet(e, p.n).concat(p.i).sort((a, b) => a - b); });
   else if (act === 'all') mutate(key, (e, m) => { m.s.forEach(s => { seasonOf(e, s.n).w = range(s.c); }); });
