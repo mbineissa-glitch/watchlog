@@ -201,9 +201,9 @@ function vHome() {
     : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>
   <div class="sec two">
     <div><div class="h2"><h2>Time by category</h2></div><div class="bars">${['film', 'show', 'anime'].map(k =>
-      `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${Math.round(byK[k] / 60)} h</span></div>`).join('')}</div></div>
+      `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${fmtTime(byK[k])}</span></div>`).join('')}</div></div>
     <div><div class="h2"><h2>Top genres by time</h2></div>${genres.length ? '<div class="bars">' + genres.map(([g, x]) =>
-      `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${Math.round(x / 60)} h</span></div>`).join('') + '</div>'
+      `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${fmtTime(x)}</span></div>`).join('') + '</div>'
       : '<p class="empty">Your genres appear once you log something.</p>'}</div>
   </div>`;
   Object.keys(keep).forEach(id => { const r = $('#' + id); if (r) r.scrollLeft = keep[id]; });
