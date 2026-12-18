@@ -845,7 +845,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
 /* An older saved copy of the page may lack newer sections: add them, and fetch the fresh page once. */
 ['profile', 'friend'].forEach(v => { if (!$('#v-' + v)) { const sec = document.createElement('section'); sec.id = 'v-' + v; sec.dataset.view = v; sec.hidden = true; $('main').appendChild(sec); } });
 (function () {
-  const BUILD = 5, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
+  const BUILD = 6, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
   if (page >= BUILD) return;
   try { if (sessionStorage.getItem('wl-reload') === String(BUILD)) return; sessionStorage.setItem('wl-reload', String(BUILD)); } catch (err) { if (/[?&]v=/.test(location.search)) return; }
   location.replace(location.pathname + '?v=' + Date.now() + location.hash);
