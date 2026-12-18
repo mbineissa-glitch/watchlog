@@ -280,7 +280,7 @@ function vUpcoming() {
 
 /* ---------- title sheet ---------- */
 async function openTitle(key) {
-  authMode = null; cur = key; vSheet(); $('#sheet').scrollTop = 0;
+  authMode = null; recOpen = false; cur = key; vSheet(); $('#sheet').scrollTop = 0;
   const [media, id] = split(key);
   if (!hasTmdb) return;
   try {
@@ -301,7 +301,7 @@ async function openTitle(key) {
 function vSheet(soft) {
   if (authMode) return vAuth();
   if (!cur) { $('#scrim').hidden = true; return; }
-  if (soft && document.activeElement && document.activeElement.closest('#sheet .sc')) return;
+  if (soft && document.activeElement && document.activeElement.closest('#sheet .sc, #sheet .recbox')) return;
   const key = cur, m = metaOf(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { $('#sheet-body').innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
   let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o)}<div><h3>${esc(o.t)}</h3>`;
@@ -315,13 +315,16 @@ function vSheet(soft) {
     ${r ? `<div class="meta">Your rating: <b style="color:var(--accent)">★ ${fmtR(r)}</b>${ser && m.s.length > 1 ? ' (average of rated seasons)' : ''}</div>` : ''}
     ${ser && m.next && m.next.d >= today() ? `<div class="meta">Next episode: ${esc(fmtDate(m.next.d))} (S${m.next.s} E${m.next.e})</div>` : ''}
   </div></div>`;
+  h += friendLines(key);
   if (x.overview) h += `<p class="over">${esc(x.overview)}</p>`;
   h += `<div class="acts"><button class="btn${e.f ? ' on' : ''}" data-act="flag" data-key="${key}" aria-pressed="${!!e.f}">⚑ ${e.f ? 'Flagged' : 'Flag to watch'}</button>`;
   if (rel) {
     if (ser && m.s.length) h += `<button class="btn pri" data-act="all" data-key="${key}">Mark all watched</button><button class="btn" data-act="clear" data-key="${key}">Clear progress</button>`;
     else if (!ser) h += `<button class="btn${e.w ? ' on' : ' pri'}" data-act="watch" data-key="${key}">${e.w ? '✓ Watched (undo)' : 'Mark watched'}</button>`;
   }
+  if (social.friends.length) h += `<button class="btn${recOpen ? ' on' : ''}" data-act="rectog">Recommend</button>`;
   h += '</div>';
+  if (recOpen && social.friends.length) h += `<div class="recbox srow"><label class="fine" for="rec-note" style="margin:0">Add a note (optional), then pick a friend</label><input id="rec-note" maxlength="280" autocomplete="off" style="width:100%;min-height:38px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;margin:6px 0"><div class="acts" style="margin:0">${social.friends.map(id => `<button class="btn pri" data-act="recsend" data-id="${id}" data-key="${key}">Send to ${esc(nameOf(id))}</button>`).join('')}</div></div>`;
   if (rel && !ser) h += `<div class="rate" role="group" aria-label="Your rating"><span>Rate</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button class="${e.r === n ? 'on' : ''}" data-act="rate" data-key="${key}" data-n="${n}" aria-pressed="${e.r === n}">${n}</button>`).join('')}</div>`;
   if (rel && ser) h += m.s.map(sn => {
     const n = sn.n, c = sn.c, ws = watchedSet(e, n), w = Math.min(c, ws.length), sr = Number(e.s && e.s[n] && e.s[n].r) || 0, name = m.s.length === 1 ? 'Episodes' : 'Season ' + n;
@@ -395,13 +398,14 @@ function vAuth() {
 function vWho() {
   const w = $('#who');
   if (!sb) { w.innerHTML = ''; return; }
-  w.innerHTML = user ? `<span>${esc(user.email || '')}</span><button class="btn" data-act="logout">Sign out</button>` : '<button class="btn pri" data-act="login">Sign in</button>';
+  const n = social.incoming.length + social.recs.length;
+  w.innerHTML = user ? `<a class="btn${n ? ' on' : ''}" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px"><span>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Profile')}</span>${n ? '<b>' + n + '</b>' : ''}</a>` : '<button class="btn pri" data-act="login">Sign in</button>';
 }
 async function loadMine() {
   loaded = false; mine = {}; paintView();
   const all = {}; let from = 0;
   for (;;) {
-    const { data, error } = await sb.from('entries').select('media,tmdb_id,data').range(from, from + 999);
+    const { data, error } = await sb.from('entries').select('media,tmdb_id,data').eq('user_id', user.id).range(from, from + 999);
     if (error) { toast('Couldn\u2019t load your list: ' + error.message); break; }
     data.forEach(r => { all[keyOf(r.media, r.tmdb_id)] = r.data || {}; });
     if (data.length < 1000) { loaded = true; break; }
@@ -487,13 +491,170 @@ async function importGo() {
   msg.textContent = 'Done. Marked ' + (rows.length - failed) + ' titles as watched' + (failed ? ', ' + failed + ' failed (try again).' : '.') + ' Open Home to see your stats.';
 }
 
+/* ---------- profile, friends, recommendations ---------- */
+let profile = null, friendId = null, recOpen = false, socialMsg = '';
+const social = { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] };
+let frEntries = {}; // friend id -> { key -> entry }
+const ffilt = { st: 'all' };
+const nameOf = id => { const p = social.names[id]; return p ? (p.display_name || '@' + p.username) : 'Someone'; };
+async function fetchEntries(uid) {
+  const all = {}; let from = 0;
+  for (;;) {
+    const { data, error } = await sb.from('entries').select('media,tmdb_id,data').eq('user_id', uid).range(from, from + 999);
+    if (error) return { error, all };
+    data.forEach(r => { all[keyOf(r.media, r.tmdb_id)] = r.data || {}; });
+    if (data.length < 1000) return { all };
+    from += 1000;
+  }
+}
+async function loadSocial() {
+  if (!sb || !user) return;
+  const me = user.id;
+  const p = await sb.from('profiles').select('id,username,display_name').eq('id', me).maybeSingle();
+  if (!user || user.id !== me) return;
+  if (p.error) { social.ok = false; social.ready = true; paint(true); return; }
+  social.ok = true; profile = p.data || null;
+  const f = await sb.from('friendships').select('requester,addressee,status');
+  const ids = new Set(), friends = new Set(), incoming = [], outgoing = [];
+  (f.data || []).forEach(r => { const other = r.requester === me ? r.addressee : r.requester; ids.add(other);
+    if (r.status === 'accepted') friends.add(other); else if (r.addressee === me) incoming.push(other); else outgoing.push(other); });
+  const rc = await sb.from('recs').select('id,from_user,media,tmdb_id,title,poster,kind,note').eq('to_user', me).order('created_at', { ascending: false });
+  const recs = rc.data || []; recs.forEach(r => ids.add(r.from_user));
+  const names = {};
+  if (ids.size) { const n = await sb.from('profiles').select('id,username,display_name').in('id', [...ids]); (n.data || []).forEach(x => { names[x.id] = x; }); }
+  const fe = {};
+  for (const id of friends) { const r = await fetchEntries(id); fe[id] = r.all; }
+  if (!user || user.id !== me) return;
+  social.friends = [...friends]; social.incoming = incoming.filter(i => !friends.has(i)); social.outgoing = outgoing.filter(i => !friends.has(i));
+  social.recs = recs; social.names = names; frEntries = fe; social.ready = true;
+  paint(true);
+}
+function statsOf(list) {
+  let min = 0, done = 0, eps = 0, films = 0; const rs = [];
+  for (const { e, m } of list) { min += minutes(e, m); if (stateOf(e, m) === 'done') done++; if (isSeries(m)) eps += seen(e, m); else if (e.w) films++; const r = rating(e, m); if (r) rs.push(r); }
+  return { min, done, eps, films, avg: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0 };
+}
+const listOf = map => Object.entries(map || {}).map(([key, e]) => ({ key, e, m: e.m })).filter(x => x.m && x.m.t);
+function vProfile() {
+  const el = $('#v-profile');
+  if (!user) { el.innerHTML = '<div class="sec"><h2>Profile</h2><p class="empty">Sign in to set up your profile and add friends.</p><div class="acts"><button class="btn pri" data-act="login">Sign in</button></div></div>'; return; }
+  const a = document.activeElement; if (a && a.closest && a.closest('#v-profile') && /INPUT|TEXTAREA/.test(a.tagName)) return;
+  const s = statsOf(entries());
+  let h = `<div class="sec"><h2>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Your profile')}</h2>
+    <p class="meta">${profile ? '@' + esc(profile.username) + ' · ' : ''}${esc(user.email || '')}</p>
+    <div class="tiles"><div class="tile big"><b>${fmtTime(s.min)}</b><span>Screen time</span></div><div class="tile"><b>${s.done}</b><span>Titles completed</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes watched</span></div></div></div>`;
+  if (!social.ready) h += '<p class="empty">Loading your profile…</p>';
+  else if (!social.ok) h += '<div class="sec"><h2>Friends</h2><p class="empty">Friends need one more setup step in Supabase: run the friends SQL script, then reload this page.</p></div>';
+  else {
+    h += `<div class="sec"><h2>${profile ? 'Your name' : 'Choose a username'}</h2>
+      <form class="form" id="profform" novalidate>
+        <label>Username <span class="fine" style="margin:0;font-weight:400">3 to 20 lowercase letters, numbers or _. Friends use it to find you.</span><input id="pf-user" maxlength="20" autocomplete="off" autocapitalize="none" value="${esc(profile ? profile.username : '')}"></label>
+        <label>Display name<input id="pf-name" maxlength="40" autocomplete="off" value="${esc(profile ? profile.display_name : '')}"></label>
+        <div class="acts" style="margin:0"><button class="btn pri" type="submit">${profile ? 'Save' : 'Create profile'}</button></div>
+      </form></div>`;
+    if (profile) {
+      h += `<div class="sec"><h2>Friends <small>${social.friends.length || ''}</small></h2>
+        <form class="form" id="friendform" novalidate style="margin-bottom:12px"><label>Add a friend by username<input id="fr-user" maxlength="20" autocomplete="off" autocapitalize="none" placeholder="their_username"></label>
+        <div class="acts" style="margin:0"><button class="btn pri" type="submit">Send request</button></div></form>`;
+      if (social.incoming.length) h += '<div class="ulist" style="margin-bottom:10px">' + social.incoming.map(id => `<div class="urow"><span></span><div class="info"><b>${esc(nameOf(id))}</b><span class="nt">wants to be friends</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="fraccept" data-id="${id}">Accept</button><button class="btn" data-act="frremove" data-id="${id}">Decline</button></span></div>`).join('') + '</div>';
+      if (social.friends.length) h += '<div class="ulist">' + social.friends.map(id => { const st = statsOf(listOf(frEntries[id]));
+        return `<div class="urow"><span></span><div class="info" data-act="friend" data-id="${id}"><b>${esc(nameOf(id))}</b><span class="nt">${st.done} completed · ${fmtTime(st.min)} watched</span></div><button class="btn" data-act="friend" data-id="${id}">View list</button></div>`; }).join('') + '</div>';
+      else if (!social.incoming.length) h += '<p class="empty">No friends yet. Ask your friend for his username and send a request. Friends can see each other\u2019s lists and ratings.</p>';
+      if (social.outgoing.length) h += '<p class="meta">Waiting for: ' + social.outgoing.map(id => `${esc(nameOf(id))} <button class="btn" data-act="frremove" data-id="${id}" style="min-height:30px;padding:2px 8px">Cancel</button>`).join(' ') + '</p>';
+      h += '</div>';
+      h += `<div class="sec"><h2>Recommended to you <small>${social.recs.length || ''}</small></h2>${social.recs.length ? '<div class="ulist">' + social.recs.map(r => { const key = keyOf(r.media, r.tmdb_id), o = { t: r.title || 'Untitled', p: r.poster || '', k: KIND[r.kind] ? r.kind : 'film' };
+        return `<div class="urow">${poster(key, o, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(o.t)}</b><span class="nt">From ${esc(nameOf(r.from_user))}${r.note ? ': ' + esc(r.note) : ''}</span></div><span class="acts" style="margin:0"><button class="btn pri" data-act="recadd" data-key="${key}" data-id="${r.id}">Add</button><button class="btn" data-act="recdel" data-id="${r.id}">Dismiss</button></span></div>`; }).join('') + '</div>'
+        : '<p class="empty">Nothing yet. When a friend recommends a title, it shows up here.</p>'}</div>`;
+    }
+  }
+  h += `<p class="fine" id="soc-msg">${esc(socialMsg)}</p><div class="sec"><h2>Account</h2><div class="acts"><a class="btn" href="#import" style="text-decoration:none;display:inline-flex;align-items:center">Import a list</a><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="logout">Sign out</button></div></div>`;
+  el.innerHTML = h;
+}
+function fcard(key, e, m) {
+  const p = prog(e, m), r = rating(e, m), s = stateOf(e, m);
+  let sub = isSeries(m) && p > 0 && p < 1 ? seen(e, m) + ' / ' + totalEps(m) + ' eps' : s === 'done' ? 'Watched' : e.f ? 'Flagged' : '';
+  if (r) sub += (sub ? ' · ' : '') + '★ ' + fmtR(r);
+  if (!lite[key]) { const [media, id] = split(key); lite[key] = { media, id, t: m.t, p: m.p || '', k: m.k, y: m.y, date: m.date || '' }; }
+  return `<article class="card" data-act="open" data-key="${key}" tabindex="0" role="button" aria-label="Open ${esc(m.t)}"><div class="poster k-${m.k}" style="--h:${hue(m.t)}">`
+    + (m.p ? `<img src="${IMG}w342${esc(m.p)}" alt="" loading="lazy">` : `<span class="pt">${esc(m.t)}</span>`) + `<i class="kb">${KIND[m.k] || 'Film'}</i>${s === 'done' ? '<span class="dn">Done</span>' : ''}</div>`
+    + `<div class="bar ${m.k}"><i style="width:${Math.round(p * 100)}%"></i></div><div class="ct">${esc(m.t)}</div><div class="cm">${esc(sub)}</div>${mine[key] ? '<div class="cm">In your list too</div>' : ''}</article>`;
+}
+function vFriend() {
+  const el = $('#v-friend');
+  if (!user || !friendId || !social.friends.includes(friendId)) { el.innerHTML = '<p class="empty">Open a friend from your profile to see their list.</p><div class="acts"><a class="btn" href="#profile" style="text-decoration:none">Back to profile</a></div>'; return; }
+  const list = listOf(frEntries[friendId]), s = statsOf(list), both = list.filter(x => mine[x.key] && mine[x.key].m && stateOf(x.e, x.m) === 'done' && stateOf(mine[x.key], mine[x.key].m) === 'done').length;
+  let l = list.filter(({ e, m }) => ffilt.st === 'all' || (ffilt.st === 'flag' ? (e.f && stateOf(e, m) === 'none') : stateOf(e, m) === ffilt.st));
+  l.sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
+  const chip = (v, t) => `<button class="chip${ffilt.st === v ? ' on' : ''}" data-act="ffilt" data-k="${v}">${t}</button>`;
+  el.innerHTML = `<div class="acts" style="margin-top:0"><a class="btn" href="#profile" style="text-decoration:none;display:inline-flex;align-items:center">‹ Profile</a></div>
+    <div class="sec"><h2>${esc(nameOf(friendId))}</h2>
+    <div class="tiles"><div class="tile big"><b>${fmtTime(s.min)}</b><span>Screen time</span></div><div class="tile"><b>${s.done}</b><span>Titles completed</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes watched</span></div>
+    <div class="tile"><b>${s.films}</b><span>Films watched</span></div><div class="tile"><b>${s.avg ? fmtR(s.avg) : '–'}</b><span>Average rating</span></div><div class="tile"><b>${both}</b><span>You both completed</span></div></div></div>
+    <div class="sec"><div class="chips" style="margin-bottom:12px">${chip('all', 'All')}${chip('watching', 'Watching')}${chip('done', 'Completed')}${chip('flag', 'Flagged')}</div>
+    ${l.length ? '<div class="grid">' + l.map(x => fcard(x.key, x.e, x.m)).join('') + '</div>' : '<p class="empty">Nothing here yet.</p>'}</div>
+    <div class="acts"><button class="btn" data-act="frremove" data-id="${friendId}">Remove friend</button></div>`;
+}
+function friendLines(key) {
+  const out = [];
+  for (const id of social.friends) {
+    const e = (frEntries[id] || {})[key]; if (!e || !e.m) continue;
+    const m = e.m, s = stateOf(e, m), r = rating(e, m);
+    const what = s === 'done' ? 'watched it' : s === 'watching' ? 'is on ' + seen(e, m) + ' of ' + totalEps(m) : e.f ? 'flagged it' : '';
+    if (what) out.push(`<div class="meta"><b>${esc(nameOf(id))}</b> ${what}${r ? ' · ★ ' + fmtR(r) : ''}</div>`);
+  }
+  return out.join('');
+}
+async function socialAct(act, b) {
+  const id = b && b.dataset.id, me = user && user.id; if (!me) return;
+  const say = t => { socialMsg = t; const el = $('#soc-msg'); if (el) el.textContent = t; if (t) toast(t); };
+  if (act === 'saveprofile') {
+    const username = $('#pf-user').value.trim().toLowerCase(), display_name = $('#pf-name').value.trim().slice(0, 40);
+    if (!/^[a-z0-9_]{3,20}$/.test(username)) { say('Usernames are 3 to 20 lowercase letters, numbers or _.'); return; }
+    const r = profile ? await sb.from('profiles').update({ username, display_name }).eq('id', me) : await sb.from('profiles').insert({ id: me, username, display_name });
+    if (r.error) { say(r.error.code === '23505' ? 'That username is taken. Try another.' : 'Couldn\u2019t save: ' + r.error.message); return; }
+    say('Profile saved.');
+  } else if (act === 'addfriend') {
+    const username = $('#fr-user').value.trim().toLowerCase().replace(/^@/, '');
+    if (!username) { say('Type your friend\u2019s username first.'); return; }
+    const p = await sb.from('profiles').select('id').eq('username', username).maybeSingle();
+    if (p.error || !p.data) { say('No one has the username ' + username + '. Check the spelling.'); return; }
+    const other = p.data.id;
+    if (other === me) { say('That\u2019s your own username.'); return; }
+    if (social.friends.includes(other)) { say('You are already friends.'); return; }
+    if (social.outgoing.includes(other)) { say('You already sent a request. Waiting for them to accept.'); return; }
+    const r = social.incoming.includes(other) ? await sb.from('friendships').update({ status: 'accepted' }).eq('requester', other).eq('addressee', me)
+      : await sb.from('friendships').insert({ requester: me, addressee: other });
+    if (r.error) { say('Couldn\u2019t send the request: ' + r.error.message); return; }
+    say(social.incoming.includes(other) ? 'You are now friends.' : 'Request sent. They will see it on their profile page.');
+  } else if (act === 'fraccept') {
+    const r = await sb.from('friendships').update({ status: 'accepted' }).eq('requester', id).eq('addressee', me);
+    if (r.error) { say('Couldn\u2019t accept: ' + r.error.message); return; } say('You are now friends.');
+  } else if (act === 'frremove') {
+    await sb.from('friendships').delete().eq('requester', me).eq('addressee', id);
+    await sb.from('friendships').delete().eq('requester', id).eq('addressee', me);
+    if (friendId === id) { friendId = null; location.hash = 'profile'; } say('Removed.');
+  } else if (act === 'recdel' || act === 'recadd') {
+    await sb.from('recs').delete().eq('id', Number(id));
+    if (act === 'recadd') say('Added to your list, flagged to watch.');
+  } else if (act === 'recsend') {
+    const key = b.dataset.key, m = metaOf(key) || lite[key]; if (!m) return; const [media, tid] = split(key);
+    const note = ($('#rec-note') ? $('#rec-note').value : '').trim().slice(0, 280);
+    const r = await sb.from('recs').insert({ from_user: me, to_user: id, media, tmdb_id: tid, title: m.t, poster: m.p || '', kind: m.k, note });
+    recOpen = false;
+    toast(r.error ? (r.error.code === '23505' ? 'You already recommended this to ' + nameOf(id) + '.' : 'Couldn\u2019t send: ' + r.error.message) : 'Recommended to ' + nameOf(id) + '.');
+    if (cur) vSheet(); return;
+  }
+  const a = document.activeElement; if (a && a.blur) a.blur();
+  await loadSocial();
+}
+
 /* ---------- saving ---------- */
 const inflight = {}, dirty = {};
 function save(key) {
   if (!sb || !user) return; if (inflight[key]) { dirty[key] = 1; return; }
   const e = mine[key], [media, id] = split(key);
   const q = e ? sb.from('entries').upsert({ user_id: user.id, media, tmdb_id: id, data: e, updated_at: new Date().toISOString() })
-    : sb.from('entries').delete().eq('media', media).eq('tmdb_id', id);
+    : sb.from('entries').delete().eq('user_id', user.id).eq('media', media).eq('tmdb_id', id);
   inflight[key] = Promise.resolve(q).then(r => { if (r && r.error) toast('Couldn\u2019t save: ' + r.error.message); }, () => toast('Couldn\u2019t save. Check your connection.'))
     .then(() => { delete inflight[key]; if (dirty[key]) { delete dirty[key]; save(key); } });
 }
@@ -538,7 +699,7 @@ function plusOne(key, n) {
 
 /* ---------- painting and events ---------- */
 function paintView() {
-  if (view === 'home') vHome(); else if (view === 'discover') vDiscover(); else if (view === 'list') vList(); else if (view === 'upcoming') vUpcoming();
+  if (view === 'home') vHome(); else if (view === 'discover') vDiscover(); else if (view === 'list') vList(); else if (view === 'upcoming') vUpcoming(); else if (view === 'profile') vProfile(); else if (view === 'friend') vFriend();
 }
 function paint(soft) {
   vWho();
@@ -548,13 +709,13 @@ function paint(soft) {
   if (cur && !authMode) vSheet(soft);
 }
 function route() {
-  const h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming', 'import'].includes(h) ? h : 'home';
+  const h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming', 'import', 'profile', 'friend'].includes(h) ? h : 'home';
   if (view === 'discover' && !disc.items.length) loadDiscover(true);
   if (view === 'upcoming') loadUpcoming();
   paint();
 }
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
-function closeSheet() { cur = null; authMode = null; openS.clear(); $('#scrim').hidden = true; }
+function closeSheet() { cur = null; authMode = null; recOpen = false; openS.clear(); $('#scrim').hidden = true; }
 
 document.addEventListener('click', ev => {
   if (ev.target.id === 'scrim') { closeSheet(); return; }
@@ -588,6 +749,12 @@ document.addEventListener('click', ev => {
     const done = stateOf(e, m) === 'done';
     m.s.forEach(s => { if (done) { if (e.s && e.s[s.n]) delete e.s[s.n].w; } else seasonOf(e, s.n).w = range(s.c); });
   });
+  else if (act === 'friend') { friendId = b.dataset.id; ffilt.st = 'all'; if (view === 'friend') vFriend(); else location.hash = 'friend'; scrollTo(0, 0); }
+  else if (act === 'ffilt') { ffilt.st = b.dataset.k; vFriend(); }
+  else if (act === 'rectog') { recOpen = !recOpen; vSheet(); }
+  else if (act === 'chpass') { authMode = 'reset'; vAuth(); }
+  else if (act === 'recadd') { const k = b.dataset.key; (mine[k] ? Promise.resolve() : mutate(k, e => { e.f = 1; })).then(() => socialAct('recadd', b)); }
+  else if (['fraccept', 'frremove', 'recdel', 'recsend'].includes(act)) socialAct(act, b);
   else if (act === 'impfind') importFind();
   else if (act === 'impgo') importGo();
   else if (act === 'goadd') { location.hash = 'discover'; setTimeout(() => $('#q').focus(), 50); }
@@ -607,6 +774,10 @@ document.addEventListener('change', ev => {
   else if (el.id === 'l-sort') { lf.sort = el.value; vList(); }
 });
 let qT; $('#q').addEventListener('input', ev => { disc.q = ev.target.value; clearTimeout(qT); qT = setTimeout(() => loadDiscover(true), 350); });
+document.addEventListener('submit', ev => {
+  if (ev.target.id === 'profform') { ev.preventDefault(); socialAct('saveprofile'); }
+  else if (ev.target.id === 'friendform') { ev.preventDefault(); socialAct('addfriend'); }
+});
 addEventListener('hashchange', route);
 
 /* ---------- boot ---------- */
@@ -627,7 +798,8 @@ if (sb) {
     if (event === 'PASSWORD_RECOVERY') { authMode = 'reset'; cur = null; setTimeout(vAuth, 0); }
     if ((u && u.id) === (user && user.id)) return;
     user = u;
-    if (user) setTimeout(loadMine, 0); else { mine = {}; loaded = false; paint(); }
+    if (user) setTimeout(() => { loadMine(); loadSocial(); }, 0);
+    else { mine = {}; loaded = false; profile = null; frEntries = {}; friendId = null; Object.assign(social, { ok: false, ready: false, friends: [], incoming: [], outgoing: [], names: {}, recs: [] }); paint(); }
   });
   sb.auth.getSession().then(({ data }) => { if (!data.session) paint(); });
 }
