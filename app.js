@@ -36,8 +36,7 @@ const settled = () => authReady && (!user || loaded || loadFailed);
 const waitReady = () => settled() ? Promise.resolve() : new Promise(r => waiters.push(r));
 function settle() { if (settled()) waiters.splice(0).forEach(r => r()); }
 if (sb) { try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c && c.uid && c.mine) { mine = c.mine; cachedUid = c.uid; cached = true; } } catch (err) { /* no saved copy */ } }
-const SKELETON = '<div class="sec"><div class="tiles"><div class="tile big sk" style="height:86px"></div>' + '<div class="tile sk" style="height:62px"></div>'.repeat(6)
-  + '</div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
+const SKELETON = '<div class="sec"><div class="hline sk" style="height:58px"></div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
 let view = 'home', cur = null, authMode = null;
 const disc = { k: 'film', sort: 'popular', page: 0, pages: 1, items: [], q: '', busy: false, token: 0 };
 const RND = 'wl-rnd-v1', rndUsed = new Set(), RND_GUESS = { film: 60, show: 30, anime: 10, animefilm: 4 };   // Random order: how many pages each category has (learnt on first use), and the pages already drawn in this mix
@@ -581,34 +580,20 @@ function vHome() {
   }
   if (!hasData()) { put(el, SKELETON); return; }
   const list = entries();
-  let min = 0, done = 0, eps = 0, films = 0; const rs = [], byK = { film: 0, show: 0, anime: 0 }, byG = {};
-  for (const { e, m } of list) {
-    const x = minutes(e, m); min += x; byK[m.k] = (byK[m.k] || 0) + x; (m.g || []).forEach(g => byG[g] = (byG[g] || 0) + x);
-    if (stateOf(e, m) === 'done') done++;
-    if (isSeries(m)) eps += seen(e, m); else if (e.w) films++;
-    const r = rating(e, m); if (r) rs.push(r);
-  }
-  const avg = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0;
-  const kmax = Math.max(1, ...Object.values(byK));
-  const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
+  let min = 0, done = 0;
+  for (const { e, m } of list) { min += minutes(e, m); if (stateOf(e, m) === 'done') done++; }
+  const mon = (periodStats(list).mon[today().slice(0, 7)] || { min: 0 }).min;   // watch time logged this month
   const watching = list.filter(x => isSeries(x.m) && phase(x.e, x.m) === 'watching').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
   const unf = list.filter(x => phase(x.e, x.m) === 'unfinished').sort((a, b) => (b.e.u || 0) - (a.e.u || 0));
   const cont = watching.filter(x => newSeason(x.e, x.m)).concat(watching.filter(x => !newSeason(x.e, x.m)));   // a new season that is out goes first
   const soon = list.filter(x => isSeries(x.m) && stateOf(x.e, x.m) === 'done' && comingSeason(x.m)).sort((a, b) => comingSeason(a.m).d.localeCompare(comingSeason(b.m).d));
   const flagged = list.filter(x => x.e.f && stateOf(x.e, x.m) === 'none');
   const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
-  const hrs = Math.floor(min / 60);
   const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;
   const keep = {}; el.querySelectorAll('.rail[id]').forEach(r => { keep[r.id] = r.scrollLeft; });
-  const html = `<div class="sec"><div class="tiles">
-    <div class="tile big"><div><span>Screen time</span><b>${fmtTime(min)}</b></div>${hrs >= 48 ? '<em>' + hrs.toLocaleString() + ' hours</em>' : ''}</div>
-    <div class="tile"><b>${done}</b><span>Completed</span></div>
-    <div class="tile"><b>${films}</b><span>Films</span></div>
-    <div class="tile"><b>${eps.toLocaleString()}</b><span>Episodes</span></div>
-    <div class="tile"><b>${avg ? fmtR(avg) : '–'}</b><span>Avg rating</span></div>
-    <div class="tile"><b>${cont.length}</b><span>In progress</span></div>
-    <div class="tile"><b>${flagged.length}</b><span>Flagged</span></div>
-  </div></div>
+  const html = `<div class="sec"><a class="hline" href="#profile" data-act="stats" aria-label="Your numbers: ${fmtTime(min)} of screen time, ${done} completed, ${fmtTime(mon)} this month. Open all your stats">
+    <span class="hl big"><b>${fmtTime(min)}</b><small>Screen time</small></span><span class="hl"><b>${done}</b><small>Completed</small></span><span class="hl"><b>${fmtTime(mon)}</b><small>This month</small></span>
+    <span class="uchev" aria-hidden="true">›</span></a></div>
   <div class="sec"><h2>Continue watching${cont.length > 5 ? go('watching', 'recent') : ''}</h2>${cont.length || soon.length ? '<div class="clist">' + cont.slice(0, 5).map(({ key, e, m }) => {
     const n = nextPos(e, m), ns = newSeason(e, m), air = m.next && m.next.d >= today() ? ' · new ' + fmtDate(m.next.d).replace(/ \d{4}$/, '') : '';
     return `<div class="crow">${poster(key, m, 1)}<div class="info" data-act="open" data-key="${key}"><b>${esc(m.t)}${ns ? ' <span class="pill done">New season</span>' : ''}</b><span>${ns ? 'Season ' + ns.n + ' is out · ' : n ? 'Next ' + (m.s.length > 1 ? 'S' + n.n + ' ' : '') + 'E' + n.i + ' · ' : ''}${seen(e, m)} of ${totalEps(m)}${ns ? '' : esc(air)}</span><div class="bar ${m.k}"><i style="width:${Math.round(prog(e, m) * 100)}%"></i></div></div>`
@@ -623,15 +608,7 @@ function vHome() {
   <div class="sec"><h2>Your top rated${top.length ? go('all', 'rate') : ''}</h2>${top.length ? '<div class="rail" id="rail-top">' + top.map((x, i) => rcard(x.key, x.m, i + 1, rating(x.e, x.m))).join('') + '</div>'
     : '<p class="empty">Rate a film, or a season of a series, and your best ten line up here.</p>'}</div>
   <div class="sec"><h2>Flagged to watch <small>${flagged.length || ''}</small>${flagged.length ? go('flag', 'recent') : ''}</h2>${flagged.length ? '<div class="rail" id="rail-flag">' + flagged.map(x => card(x.key, x.m)).join('') + '</div>'
-    : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>
-  ${periodHTML(list)}
-  <div class="sec two">
-    <div><div class="h2"><h2>Time by category</h2></div><div class="bars">${['film', 'show', 'anime'].map(k =>
-      `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${fmtTime(byK[k])}</span></div>`).join('')}</div></div>
-    <div><div class="h2"><h2>Top genres by time</h2></div>${genres.length ? '<div class="bars">' + genres.map(([g, x]) =>
-      `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${fmtTime(x)}</span></div>`).join('') + '</div>'
-      : '<p class="empty">Your genres appear once you log something.</p>'}</div>
-  </div>`;
+    : '<p class="empty">Tap the flag on any poster to keep it here until you start it.</p>'}</div>`;
   if (!put(el, html)) return;
   Object.keys(keep).forEach(id => { const r = $('#' + id); if (r) r.scrollLeft = keep[id]; });
 }
@@ -1237,14 +1214,44 @@ async function backupRestore() {
   await loadMine(true);
   bkMsg = 'Restored ' + done + ' titles from the backup.'; toast(bkMsg); paint(true);
 }
+let profTab = 'friends', profNext = '';   // Profile opens on friends; the line of numbers on Home opens its Stats tab
+function statsHTML(list) {   // all the numbers and charts, built only when the Stats tab is looked at
+  let min = 0, done = 0, eps = 0, films = 0, going = 0, flagged = 0; const rs = [], byK = { film: 0, show: 0, anime: 0 }, byG = {};
+  for (const { e, m } of list) {
+    const x = minutes(e, m), st = stateOf(e, m); min += x; byK[m.k] = (byK[m.k] || 0) + x; (m.g || []).forEach(g => byG[g] = (byG[g] || 0) + x);
+    if (st === 'done') done++; else if (st === 'none' && e.f) flagged++;
+    if (isSeries(m)) { eps += seen(e, m); if (phase(e, m) === 'watching') going++; } else if (e.w) films++;
+    const r = rating(e, m); if (r) rs.push(r);
+  }
+  const avg = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0, hrs = Math.floor(min / 60), kmax = Math.max(1, ...Object.values(byK));
+  const genres = Object.entries(byG).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5), gmax = Math.max(1, ...genres.map(x => x[1]));
+  return `<div class="sec"><div class="tiles">
+    <div class="tile big"><div><span>Screen time</span><b>${fmtTime(min)}</b></div>${hrs >= 48 ? '<em>' + hrs.toLocaleString() + ' hours</em>' : ''}</div>
+    <div class="tile"><b>${done}</b><span>Completed</span></div>
+    <div class="tile"><b>${films}</b><span>Films</span></div>
+    <div class="tile"><b>${eps.toLocaleString()}</b><span>Episodes</span></div>
+    <div class="tile"><b>${avg ? fmtR(avg) : '–'}</b><span>Avg rating</span></div>
+    <div class="tile"><b>${going}</b><span>In progress</span></div>
+    <div class="tile"><b>${flagged}</b><span>Flagged</span></div>
+  </div></div>
+  ${periodHTML(list)}
+  <div class="sec two">
+    <div><div class="h2"><h2>Time by category</h2></div><div class="bars">${['film', 'show', 'anime'].map(k =>
+      `<div class="brow"><span>${KIND[k]}${k === 'anime' ? '' : 's'}</span><div class="bar ${k}"><i style="width:${Math.round(byK[k] / kmax * 100)}%"></i></div><span class="v">${fmtTime(byK[k])}</span></div>`).join('')}</div></div>
+    <div><div class="h2"><h2>Top genres by time</h2></div>${genres.length ? '<div class="bars">' + genres.map(([g, x]) =>
+      `<div class="brow"><span>${esc(g)}</span><div class="bar"><i style="width:${Math.round(x / gmax * 100)}%"></i></div><span class="v">${fmtTime(x)}</span></div>`).join('') + '</div>'
+      : '<p class="empty">Your genres appear once you log something.</p>'}</div>
+  </div>`;
+}
 function vProfile() {
   const el = $('#v-profile');
   if (!user) { put(el, authReady ? '<div class="sec"><h2>Profile</h2><p class="empty">Sign in to set up your profile and add friends.</p><div class="acts"><button class="btn pri" data-act="login">Sign in</button></div></div>' : '<p class="empty sk">Loading…</p>'); return; }
   const a = document.activeElement; if (a && a.closest && a.closest('#v-profile') && /INPUT|TEXTAREA/.test(a.tagName)) return;
-  const s = statsOf(entries());
+  const stats = profTab === 'stats';
   let h = `<div class="sec"><h2>${esc(profile ? (profile.display_name || '@' + profile.username) : 'Your profile')}</h2>
     <p class="meta">${profile ? '@' + esc(profile.username) + ' · ' : ''}${esc(user.email || '')}</p>
-    <div class="tiles"><div class="tile big"><div><span>Screen time</span><b>${fmtTime(s.min)}</b></div></div><div class="tile"><b>${s.done}</b><span>Completed</span></div><div class="tile"><b>${s.films}</b><span>Films</span></div><div class="tile"><b>${s.eps.toLocaleString()}</b><span>Episodes</span></div></div></div>`;
+    <div class="seg" role="tablist" style="margin:12px 0 0"><button class="btn${stats ? '' : ' on'}" role="tab" aria-selected="${!stats}" data-act="ptab" data-pt="friends">Friends & account</button><button class="btn${stats ? ' on' : ''}" role="tab" aria-selected="${stats}" data-act="ptab" data-pt="stats">Stats</button></div></div>`;
+  if (stats) { put(el, h + (hasData() ? statsHTML(entries()) : '<p class="empty sk">Loading…</p>')); return; }
   if (!social.ready) h += '<p class="empty">Loading your profile…</p>';
   else if (!social.ok) h += '<div class="sec"><h2>Friends</h2><p class="empty">Friends need one more setup step in Supabase: run the friends SQL script, then reload this page.</p></div>';
   else {
@@ -1492,6 +1499,8 @@ function paint(soft) {
 }
 function route() {
   const prev = view, h = location.hash.slice(1); view = ['home', 'discover', 'list', 'upcoming', 'import', 'profile', 'friend'].includes(h) ? h : 'home';
+  if (view === 'profile' && prev !== 'profile') profTab = profNext || 'friends';
+  profNext = '';
   if (view === 'discover' && !disc.items.length) loadDiscover(true);
   if (view === 'upcoming') loadUpcoming();
   if (view !== prev && !$('#scrim').hidden) closeSheet();
@@ -1510,6 +1519,8 @@ document.addEventListener('click', ev => {
   if (act === 'open') openTitle(key);
   else if (act === 'close') closeSheet();
   else if (act === 'zoom') openPoster(key);
+  else if (act === 'stats') profNext = 'stats';   // the link itself goes to Profile
+  else if (act === 'ptab') { profTab = b.dataset.pt === 'stats' ? 'stats' : 'friends'; vProfile(); }
   else if (act === 'trailer') openTrailer(key);
   else if (act === 'vclose') leaveViewer();
   else if (act === 'vnext') trailerNext();
