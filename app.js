@@ -40,6 +40,16 @@ const SKELETON = '<div class="sec"><div class="tiles"><div class="tile big sk" s
   + '</div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
 let view = 'home', cur = null, authMode = null;
 const disc = { k: 'film', sort: 'popular', page: 0, pages: 1, items: [], q: '', busy: false, token: 0 };
+const RND = 'wl-rnd-v1', rndUsed = new Set(), RND_GUESS = { film: 60, show: 30, anime: 10, animefilm: 4 };   // Random order: how many pages each category has (learnt on first use), and the pages already drawn in this mix
+let rndTotal = {}; try { rndTotal = JSON.parse(localStorage.getItem(RND) || '{}') || {}; } catch (err) { rndTotal = {}; }
+const rndSeen = new Set();   // pages of the mixes before this one, so Shuffle brings different titles
+function rndPage(cat) {
+  const lim = Math.max(1, Math.min(500, rndTotal[cat] || RND_GUESS[cat] || 5)); let left = [];
+  for (let p = 1; p <= lim; p++) if (!rndUsed.has(p) && !rndSeen.has(p)) left.push(p);
+  if (!left.length && rndSeen.size) { rndSeen.clear(); for (let p = 1; p <= lim; p++) if (!rndUsed.has(p)) left.push(p); }
+  return left.length ? left[Math.floor(Math.random() * left.length)] : 0;
+}
+function mixUp(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const lf = { k: 'all', st: 'all', sort: 'recent', q: '', g: '', list: '', ren: false, del: false };
 const plain = t => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim();
 const up = { loaded: false, film: [], show: [], anime: [] };
@@ -94,20 +104,22 @@ function provOf(d) {
   const stream = pick(r.flatrate, r.free, r.ads).slice(0, 6), rent = pick(r.rent, r.buy).slice(0, 4);
   return { link: /^https:\/\/www\.themoviedb\.org\//.test(r.link || '') ? r.link : '', stream, rent };
 }
-function trailerOf(d, oldest) {   // a trailer before a teaser, official before fan-made, then the newest (or the oldest, to avoid spoilers)
-  const rank = x => (x.type === 'Trailer' ? 2 : 1) * 2 + (x.official ? 1 : 0), when = x => String(x.published_at || '');
-  const v = ((d.videos || {}).results || []).filter(x => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || '') && (x.type === 'Trailer' || x.type === 'Teaser'))
-    .sort((a, b) => rank(b) - rank(a) || (oldest ? when(a).localeCompare(when(b)) : when(b).localeCompare(when(a))));
-  return v.length ? v[0].key : '';
+function trailersOf(d, oldest) {   // every trailer and teaser, best first: a trailer before a teaser, official before fan-made, then the newest (or the oldest, to avoid spoilers)
+  const rank = x => (x.type === 'Trailer' ? 2 : 1) * 2 + (x.official ? 1 : 0), when = x => String(x.published_at || ''), seen = new Set();
+  return ((d.videos || {}).results || []).filter(x => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || '') && (x.type === 'Trailer' || x.type === 'Teaser'))
+    .sort((a, b) => rank(b) - rank(a) || (oldest ? when(a).localeCompare(when(b)) : when(b).localeCompare(when(a))))
+    .filter(x => !seen.has(x.key) && seen.add(x.key)).slice(0, 6).map(x => ({ k: x.key, n: String(x.name || '').slice(0, 80) }));
 }
 async function seasonTrailer(key, m) {   // shows: the trailer of the season you are on, or of the latest season if you have not started or have finished
   const x = extra[key] || (extra[key] = {}); if (x.yt !== undefined || !isSeries(m)) return;
   try { await loadExtras(key); } catch (err) { /* falls back below */ }
   if (x.yt !== undefined) return;
   const e = mine[key], watching = !!e && stateOf(e, m) === 'watching', p = watching ? nextPos(e, m) : null, n = p ? p.n : (m.s.length ? m.s[m.s.length - 1].n : 0);
-  let yt = '', sn = 0;
-  if (n && m.s.length > 1) { try { yt = trailerOf({ videos: await tm('/tv/' + split(key)[1] + '/season/' + n + '/videos') }); if (yt) sn = n; } catch (err) { /* use the show's own */ } }
-  x.yt = yt || (watching ? x.ytOld : x.ytNew) || x.ytNew || ''; x.ytS = sn;
+  let sl = [], sn = 0;
+  if (n && m.s.length > 1) { try { sl = trailersOf({ videos: await tm('/tv/' + split(key)[1] + '/season/' + n + '/videos') }); if (sl.length) sn = n; } catch (err) { /* use the show's own */ } }
+  const have = new Set();   // that season's trailers first, then the show's own as spares for when one cannot be played
+  x.yts = sl.concat((watching ? x.ytsOld : x.ytsNew) || []).filter(t => !have.has(t.k) && have.add(t.k)).slice(0, 6);
+  x.yt = x.yts.length ? x.yts[0].k : ''; x.ytS = sn;
   if (cur === key) vSheet(true);
 }
 async function fetchMeta(media, id) {
@@ -129,7 +141,7 @@ async function fetchMeta(media, id) {
   (m.s || []).forEach(s => { const o = old.find(x => x.n === s.n); if (o && o.rt) s.rt = o.rt; });
   metaCache[key] = m;
   const bc = d.belongs_to_collection;
-  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: (extra[key] || {}).wp, yt: (extra[key] || {}).yt, wpErr: (extra[key] || {}).wpErr, ytS: (extra[key] || {}).ytS, ytNew: (extra[key] || {}).ytNew, ytOld: (extra[key] || {}).ytOld };
+  extra[key] = { overview: d.overview || '', vote: d.vote_average || 0, imdb: d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || '', col: bc && bc.id ? { id: bc.id, name: bc.name || 'Collection' } : null, wp: (extra[key] || {}).wp, yt: (extra[key] || {}).yt, wpErr: (extra[key] || {}).wpErr, ytS: (extra[key] || {}).ytS, yts: (extra[key] || {}).yts, ytsNew: (extra[key] || {}).ytsNew, ytsOld: (extra[key] || {}).ytsOld };
   return m;
 }
 const extrasP = {};   // key -> promise; streaming services and trailer, asked for only when a title is opened
@@ -137,7 +149,7 @@ function loadExtras(key) {
   if (extrasP[key]) return extrasP[key];
   const [media, id] = split(key), base = '/' + media + '/' + id;
   return (extrasP[key] = Promise.all([tm(base + '/watch/providers').catch(() => null), tm(base + '/videos').catch(() => null)]).then(([w, v]) => {
-    const x = extra[key] || (extra[key] = {}); x.wp = w ? provOf({ 'watch/providers': w }) : null; if (media === 'tv') { x.ytNew = v ? trailerOf({ videos: v }) : ''; x.ytOld = v ? trailerOf({ videos: v }, true) : ''; } else x.yt = v ? trailerOf({ videos: v }) : ''; x.wpErr = !w;
+    const x = extra[key] || (extra[key] = {}); x.wp = w ? provOf({ 'watch/providers': w }) : null; if (media === 'tv') { x.ytsNew = v ? trailersOf({ videos: v }) : []; x.ytsOld = v ? trailersOf({ videos: v }, true) : []; } else { x.yts = v ? trailersOf({ videos: v }) : []; x.yt = x.yts.length ? x.yts[0].k : ''; } x.wpErr = !w;
     if (!w || !v) delete extrasP[key];   // try again the next time the title is opened
   }));
 }
@@ -158,7 +170,7 @@ async function loadRelated(key) {
 async function loadSeason(key, n) {
   const sk = key + ':' + n; if (seasons[sk]) return seasons[sk];
   const id = split(key)[1], d = await tm('/tv/' + id + '/season/' + n);
-  const eps = (d.episodes || []).map((x, ix) => ({ i: ix + 1, num: x.episode_number, name: x.name || '', date: x.air_date || '', rt: x.runtime || 0 }));
+  const eps = (d.episodes || []).map((x, ix) => ({ i: ix + 1, num: x.episode_number, name: x.name || '', date: x.air_date || '', rt: x.runtime || 0, st: /^\/[\w.-]+$/.test(x.still_path || '') ? x.still_path : '' }));
   seasons[sk] = eps;
   const rts = eps.map(x => x.rt).filter(Boolean);
   if (rts.length) {
@@ -629,6 +641,10 @@ function listReq(page) {
   if (disc.sort === 'trending' && !anime) return ['/trending/' + media + '/week', { page }, media];
   const p = { page, include_adult: 'false' };
   if (anime) { p.with_genres = 16; p.with_original_language = 'ja'; }
+  if (disc.sort === 'random') {   // a random page of the well-rated titles of any year; the page number is picked by the caller
+    p.sort_by = 'vote_count.desc'; p['vote_average.gte'] = media === 'movie' && !anime ? 6.5 : 7; p['vote_count.gte'] = anime ? (media === 'movie' ? 60 : 40) : media === 'movie' ? 400 : 100;
+    return ['/discover/' + media, p, media];
+  }
   if (disc.sort === 'new') {
     const f = media === 'movie' ? 'primary_release_date' : 'first_air_date';
     p.sort_by = f + '.desc'; p[f + '.lte'] = today(); p['vote_count.gte'] = anime ? (media === 'movie' ? 10 : 5) : media === 'movie' ? 40 : 15;
@@ -642,7 +658,7 @@ function listReq(page) {
 async function loadDiscover(reset) {
   if (!hasTmdb) return;
   if (disc.k === 'foryou' && !disc.q.trim()) { disc.token++; disc.items = []; disc.page = 0; disc.pages = 1; disc.busy = false; vDiscover(); loadForYou(); return; }
-  if (reset) { disc.page = 0; disc.pages = 1; disc.items = []; disc.token++; }
+  if (reset) { disc.page = 0; disc.pages = 1; disc.items = []; disc.token++; if (disc.rk !== disc.k) rndSeen.clear(); disc.rk = disc.k; rndUsed.forEach(u => rndSeen.add(u)); rndUsed.clear(); }
   else if (disc.busy || disc.page >= disc.pages) return;
   const token = disc.token; disc.busy = true; vDiscover();
   try {
@@ -651,10 +667,20 @@ async function loadDiscover(reset) {
     if (q) d = await tm('/search/multi', { query: q, page, include_adult: 'false' });
     else {
       if (disc.k === 'anime' && disc.sort === 'trending' && page === 1 && aniOk()) { try { const items = await aniTrending(); if (items.length >= 8) d = { lite: items, total_pages: 1 }; } catch (err) { /* TMDB's list instead */ } }
+      if (!d && disc.sort === 'random') {
+        const cat = disc.k; let rp = rndPage(cat), req = listReq(rp); media = req[2];
+        d = rp ? await tm(req[0], req[1]) : { results: [], total_pages: disc.pages };
+        if (token !== disc.token) return;
+        const tp = Math.max(1, Math.min(d.total_pages || 1, 500)); rndUsed.add(rp);
+        if (rndTotal[cat] !== tp) { rndTotal[cat] = tp; try { localStorage.setItem(RND, JSON.stringify(rndTotal)); } catch (err) { /* storage full or blocked */ } }
+        if (rp > tp) { [...rndUsed].forEach(u => { if (u > tp) rndUsed.delete(u); }); rp = rndPage(cat);   // the first guess was past the end of this category: draw again inside it
+          if (rp) { req = listReq(rp); d = await tm(req[0], req[1]); if (token !== disc.token) return; rndUsed.add(rp); } }
+        d = { results: mixUp((d.results || []).slice()), total_pages: tp, used: rndUsed.size };
+      }
       if (!d) { const [path, params, md] = listReq(page); media = md; d = await tm(path, params); }
     }
     if (token !== disc.token) return;
-    disc.page = page; disc.pages = Math.min(d.total_pages || 1, 500);
+    disc.page = d.used || page; disc.pages = Math.min(d.total_pages || 1, 500);
     const have = new Set(disc.items.map(o => keyOf(o.media, o.id)));
     (d.lite || (d.results || []).map(r => toLite(r, media)).filter(Boolean)).forEach(o => { if (!have.has(keyOf(o.media, o.id))) disc.items.push(o); });
   } catch (e) { if (token === disc.token) toast(e.message || 'Couldn\u2019t load titles.'); }
@@ -666,7 +692,8 @@ function vDiscover() {
   const g = $('#d-grid');
   if (disc.k === 'foryou' && !disc.q.trim()) { $('#d-sort').disabled = true; $('#d-more').hidden = true; put(g, fyHTML()); return; }
   if (!disc.items.length) put(g, `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`);
-  else put(g, disc.items.map(o => card(keyOf(o.media, o.id), disc.sort === 'new' && !disc.q.trim() ? Object.assign({ sd: 1 }, o) : o, true)).join(''));
+  else put(g, (disc.sort === 'random' && !disc.q.trim() ? `<div class="rbar"><span>A random mix, from any year</span><button class="btn" data-act="shuffle"${disc.busy ? ' disabled' : ''}>↻ Shuffle</button></div>` : '')
+    + disc.items.map(o => card(keyOf(o.media, o.id), disc.sort === 'new' && !disc.q.trim() ? Object.assign({ sd: 1 }, o) : o, true)).join(''));
   const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
 }
 function vList() {
@@ -767,7 +794,7 @@ function vSheet(soft) {
   $('#sheet').classList.add('full');
   const key = cur, m = metaOf(key) || provMeta(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
-  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
+  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${o.p ? `<div class="pz" data-act="zoom" data-key="${key}" role="button" tabindex="0" aria-label="Open the poster of ${esc(o.t)}">${poster(key, o, 0, 1)}</div>` : poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m), uf = ser ? unfin(e, m) : '';
   const epsAll = ser ? (totalEps(m) || m.s.reduce((a, x2) => a + x2.c, 0)) : 0;
@@ -804,7 +831,7 @@ function vSheet(soft) {
   if (social.friends.length) h += `<button class="btn${recOpen ? ' on' : ''}" data-act="rectog">Recommend</button>`;
   const inl = Object.keys(e.l || {});
   if (user) h += `<button class="btn${listOpen || inl.length ? ' on' : ''}" data-act="ltog" aria-expanded="${listOpen}">☰ Lists${inl.length ? ' <small>' + inl.length + '</small>' : ''}</button>`;
-  if (x.yt) h += `<a class="btn" href="https://www.youtube.com/watch?v=${esc(x.yt)}" target="_blank" rel="noopener">▶ Trailer${x.ytS ? ' · S' + x.ytS : ''}</a>`;
+  if (x.yt || (x.yt === '' && aniTrailerId(key))) h += `<button class="btn" data-act="trailer" data-key="${key}">▶ Trailer${x.ytS ? ' · S' + x.ytS : ''}</button>`;   // plays inside the app
   else if (hasTmdb) h += `<button class="btn" disabled>${x.yt === undefined ? '▶ Trailer' : 'No trailer'}</button>`;   // the button keeps its place either way
   h += '</div>';
   if (listOpen && user) { const names = listNames();
@@ -817,9 +844,14 @@ function vSheet(soft) {
     const n = sn.n, c = sn.c, ws = watchedSet(e, n), w = Math.min(c, ws.length), sr = Number(e.s && e.s[n] && e.s[n].r) || 0, name = m.s.length === 1 ? 'Episodes' : 'Season ' + n;
     const sk = key + ':' + n, open = openS.has(sk), eps = seasons[sk];
     let list = '';
-    if (open) list = eps ? '<div class="eps">' + eps.map(ep => { const on = ws.includes(ep.i), un = !aired(ep);
-      return `<button class="epi${on ? ' on' : ''}" data-act="epi" data-key="${key}" data-s="${n}" data-i="${ep.i}" aria-pressed="${on}"${un && !on ? ' disabled' : ''}><span class="ck">${on ? '✓' : ''}</span><span class="en">E${ep.num}</span><span class="et">${esc(ep.name || 'Episode ' + ep.num)}</span><span class="ed">${un ? (ep.date ? 'Airs ' + esc(fmtDate(ep.date)) : 'Not aired') : esc(fmtDate(ep.date))}</span></button>`; }).join('') + '</div>'
-      : '<p class="meta">Loading episodes…</p>';
+    if (open && eps) { const pics = eps.some(ep => ep.st), bg = m.p ? ` style="background-image:url(${IMG}w342${esc(m.p)})"` : '';   // photo rows only when this season has photos; a missing one gets a numbered tile over the poster
+      list = `<div class="eps${pics ? ' ph' : ''}">` + eps.map(ep => { const on = ws.includes(ep.i), un = !aired(ep), when = un ? (ep.date ? 'Airs ' + esc(fmtDate(ep.date)) : 'Not aired') : esc(fmtDate(ep.date));
+        const head = `<button class="epi${on ? ' on' : ''}" data-act="epi" data-key="${key}" data-s="${n}" data-i="${ep.i}" aria-pressed="${on}"${un && !on ? ' disabled' : ''}>`;
+        if (!pics) return head + `<span class="ck">${on ? '✓' : ''}</span><span class="en">E${ep.num}</span><span class="et">${esc(ep.name || 'Episode ' + ep.num)}</span><span class="ed">${when}</span></button>`;
+        return head + (ep.st ? `<span class="eth"><img src="${IMG}w300${esc(ep.st)}" alt="" width="96" height="54" loading="lazy" decoding="async" fetchpriority="low"></span>` : `<span class="eth no"${bg}><i>${ep.num}</i></span>`)
+          + `<span class="eb"><span class="et"><b>E${ep.num}</b>${esc(ep.name || 'Episode ' + ep.num)}</span><span class="ed">${when}${ep.rt && !un ? ' · ' + ep.rt + 'm' : ''}</span></span><span class="ck">${on ? '✓' : ''}</span></button>`; }).join('') + '</div>'
+        + (!pics && eps.some(aired) ? '<p class="fine epn">TMDB has no episode pictures for this season.</p>' : ''); }
+    else if (open) list = '<p class="meta">Loading episodes…</p>';
     const future = !!(sn.d && sn.d > today());
     const as = m.k === 'anime' && m.s.length > 1 ? aniSeason(key, sn) : 0;
     return `<div class="srow"><div class="sl"><b>${name}${as ? ` <small class="as" title="AniList score for this season"><i>★</i> ${as.toFixed(1)}</small>` : ''}</b><span>${future ? 'Starts ' + esc(fmtDate(sn.d)) : w + ' / ' + c + (w >= c ? ' · done' : '')}</span></div>
@@ -846,6 +878,100 @@ function vSheet(soft) {
   if (!$('#sh-a')) { body.__h = null; body.innerHTML = '<div id="sh-a"></div><div id="sh-b"></div><div id="sh-c"></div>'; }
   put($('#sh-a'), hd); put($('#sh-b'), md); put($('#sh-c'), h); $('#scrim').hidden = false;
 }
+
+/* ---------- viewer: the poster at full size, and trailers played inside the app.
+   Nothing of this loads until it is asked for, so opening a title costs the same as before ---------- */
+const viewerOpen = () => { const v = $('#viewer'); return !!v && !v.hidden; };
+function openViewer(html, label, tapCloses) {
+  const v = $('#viewer'); v.setAttribute('aria-label', label); v.classList.toggle('tap', !!tapCloses); $('#viewer-in').innerHTML = html; v.hidden = false;
+  if (!(history.state && history.state.viewer)) history.pushState({ sheet: !$('#scrim').hidden, viewer: true }, '');   // so the back gesture closes the viewer and leaves the title open
+}
+function closeViewer() { if (!viewerOpen()) return; stopTrailer(); $('#viewer').hidden = true; $('#viewer-in').innerHTML = ''; }
+const leaveViewer = () => { if (history.state && history.state.viewer) history.back(); else closeViewer(); };
+function openPoster(key) {
+  const o = metaOf(key) || lite[key]; if (!o || !o.p) return;
+  openViewer(`<div class="vposter" role="img" aria-label="Poster of ${esc(o.t)}" style="background-image:url(${IMG}w780${esc(o.p)}),url(${IMG}w342${esc(o.p)})"></div>`, 'Poster of ' + o.t, true);   // the small one is already loaded and shows at once; the sharp one covers it when it arrives
+}
+const YTBAD = 'wl-ytbad-v1'; let ytBad = {}, ytApiP = null, tr = null;   // trailers that could not be played on this device, so the next visit starts with one that can
+try { ytBad = JSON.parse(localStorage.getItem(YTBAD) || '{}') || {}; } catch (err) { ytBad = {}; }
+const ytIsBad = k => !!ytBad[k] && Date.now() - ytBad[k] < 30 * DAY;
+function ytMarkBad(k) {
+  ytBad[k] = Date.now(); const ks = Object.keys(ytBad);
+  if (ks.length > 300) ks.sort((a, b) => ytBad[a] - ytBad[b]).slice(0, ks.length - 300).forEach(x => delete ytBad[x]);
+  try { localStorage.setItem(YTBAD, JSON.stringify(ytBad)); } catch (err) { /* storage full or blocked */ }
+}
+function ytApi() {   // YouTube's player script, fetched the first time a trailer is opened
+  if (window.YT && window.YT.Player) return Promise.resolve();
+  return ytApiP || (ytApiP = new Promise((res, rej) => {
+    const prev = window.onYouTubeIframeAPIReady, fail = () => { ytApiP = null; rej(new Error('YouTube could not be reached')); };
+    window.onYouTubeIframeAPIReady = () => { if (typeof prev === 'function') prev(); res(); };
+    const el = document.createElement('script'); el.src = 'https://www.youtube.com/iframe_api'; el.async = true; el.onerror = fail; document.head.appendChild(el);
+    setTimeout(() => { if (!(window.YT && window.YT.Player)) fail(); }, 12000);
+  }));
+}
+const aniTrailerId = key => (isAnimeKey(key) && aniOk() && scores[key] && scores[key][3] > 0) ? scores[key][3] : 0;   // anime: AniList may know one more trailer
+const trailerMsg = t => { const el = $('#vt-msg'); if (el) { el.textContent = t; el.hidden = !t; } };
+function trailerUI() {
+  if (!tr) return; const t = tr.list[tr.i], n = tr.list.length;
+  const nm = $('#vt-name'); if (nm) nm.textContent = t ? [t.n, n > 1 ? (tr.i + 1) + ' of ' + n : ''].filter(Boolean).join(' · ') : '';
+  const o = $('#vt-open'); if (o) { o.hidden = !t; if (t) o.href = 'https://www.youtube.com/watch?v=' + t.k; }
+  const nx = $('#vt-next'); if (nx) nx.hidden = n < 2;
+}
+function stopTrailer() { if (!tr) return; clearTimeout(tr.t); try { if (tr.player && tr.player.destroy) tr.player.destroy(); } catch (err) { /* already gone */ } tr = null; }
+function openTrailer(key) {
+  const x = extra[key] || {}, m = metaOf(key) || lite[key]; if (!m) return;
+  let list = (x.yts && x.yts.length ? x.yts : x.yt ? [{ k: x.yt, n: '' }] : []).slice();
+  list = list.filter(t => !ytIsBad(t.k)).concat(list.filter(t => ytIsBad(t.k)));   // ones that failed here before are tried last
+  if (!list.length && !aniTrailerId(key)) return;
+  const q = encodeURIComponent(m.t + (isSeries(m) ? (x.ytS ? ' season ' + x.ytS : '') : m.y ? ' ' + m.y : '') + ' trailer');
+  stopTrailer(); const me = tr = { key, list, i: 0, failed: new Set() };
+  openViewer(`<div class="vt"><div class="vtbox"><div id="yt-slot"></div></div>
+    <div class="vtcap"><b>${esc(m.t)}</b><span id="vt-name"></span></div><p class="vtmsg" id="vt-msg" role="status">Loading trailer…</p>
+    <div class="acts vtacts"><button class="btn" data-act="vnext" id="vt-next" hidden>Next trailer</button><a class="btn" id="vt-open" target="_blank" rel="noopener" href="https://www.youtube.com/" hidden>Open in YouTube</a><a class="btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">Search YouTube</a></div></div>`, 'Trailer: ' + m.t);
+  trailerUI();
+  if (!list.length) { trailerMore(me); return; }
+  ytApi().then(() => { if (tr === me) trailerPlay(); }, () => { if (tr === me) trailerMsg('YouTube could not be reached. Try the buttons below.'); });
+}
+function trailerPlay() {
+  const me = tr, id = me.list[me.i].k; trailerUI(); clearTimeout(me.t);
+  const box = $('.vtbox'); if (box) box.classList.remove('off');
+  me.t = setTimeout(() => { if (tr === me && !me.ready) trailerMsg('Still loading. If it does not start, try the buttons below.'); }, 9000);
+  if (me.player && me.ready) { try { me.player.loadVideoById(id); } catch (err) { trailerFail(5); } return; }
+  if (me.player) return;   // the player is still being built: it starts whichever trailer is current once it is ready
+  me.player = new window.YT.Player('yt-slot', { width: '100%', height: '100%', videoId: id, playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: location.origin },
+    events: {
+      onReady: ev => { if (tr !== me) return; me.ready = true; clearTimeout(me.t); if ($('#vt-msg') && /^(Loading|Still)/.test($('#vt-msg').textContent)) trailerMsg('');
+        const now = me.list[me.i].k; try { if (now !== id) ev.target.loadVideoById(now); else ev.target.playVideo(); } catch (err) { /* the play button is there */ } },
+      onStateChange: ev => { if (tr === me && ev.data === 1) trailerMsg(''); },
+      onError: ev => {   // YouTube can report one failure twice: only the trailer that is current counts
+        if (tr !== me) return; let vid = ''; try { vid = (ev.target.getVideoData() || {}).video_id || ''; } catch (err) { /* older players */ }
+        if ((vid && vid !== me.list[me.i].k) || Date.now() - (me.failAt || 0) < 150) return; me.failAt = Date.now(); trailerFail(ev.data); } } });
+}
+function trailerFail(code) {   // this one cannot be played here (blocked in this country, removed, or not allowed outside YouTube): move on to the next
+  const me = tr, t = me.list[me.i]; clearTimeout(me.t);
+  if (code === 100 || code === 101 || code === 150) ytMarkBad(t.k);
+  me.failed.add(t.k);
+  const next = me.list.findIndex(c => !me.failed.has(c.k));
+  if (next >= 0) { me.i = next; trailerMsg('That trailer cannot be played here. Trying another one…'); trailerPlay(); return; }
+  trailerMore(me);
+}
+function trailerMore(me) {
+  const id = me.asked ? 0 : aniTrailerId(me.key); me.asked = true;
+  if (!id) { trailerEnd(); return; }
+  trailerMsg('Looking for another trailer…');
+  ani('query($id:Int){Media(id:$id,type:ANIME){trailer{id site}}}', { id }).then(d => {
+    if (tr !== me) return;
+    const v = d && d.Media && d.Media.trailer, k = v && String(v.site || '').toLowerCase() === 'youtube' && /^[\w-]{6,20}$/.test(v.id || '') ? v.id : '';
+    if (!k || me.failed.has(k) || me.list.some(c => c.k === k)) { trailerEnd(); return; }
+    me.list.push({ k, n: 'Trailer listed on AniList' }); me.i = me.list.length - 1;
+    ytApi().then(() => { if (tr === me) trailerPlay(); }, () => { if (tr === me) trailerMsg('YouTube could not be reached. Try the buttons below.'); });
+  }, () => { if (tr === me) trailerEnd(); });
+}
+function trailerEnd() {
+  const box = $('.vtbox'); if (box) box.classList.add('off'); trailerUI();
+  trailerMsg(tr && tr.list.length ? 'None of this title\u2019s trailers can be played here. Search YouTube shows what is available in your country.' : 'No trailer was found for this title. Search YouTube may still have one.');
+}
+function trailerNext() { if (!tr || tr.list.length < 2) return; tr.i = (tr.i + 1) % tr.list.length; trailerMsg(''); trailerPlay(); }
 
 /* ---------- account ---------- */
 function vAuth() {
@@ -1373,14 +1499,21 @@ function route() {
   if (view !== prev) scrollTo(0, 0);
 }
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
-function closeSheet() { cur = null; authMode = null; recOpen = false; listOpen = false; wdOpen = false; rateOpen = ''; openS.clear(); $('#scrim').hidden = true; }
+function closeSheet() { closeViewer(); cur = null; authMode = null; recOpen = false; listOpen = false; wdOpen = false; rateOpen = ''; openS.clear(); $('#scrim').hidden = true; }
 
 document.addEventListener('click', ev => {
+  const vw = ev.target.closest('#viewer');   // the poster closes on any tap; a trailer only on a tap beside it
+  if (vw && !ev.target.closest('[data-act], a') && (vw.classList.contains('tap') || ev.target === vw || ev.target.id === 'viewer-in')) { leaveViewer(); return; }
   if (ev.target.id === 'scrim') { closeSheet(); return; }
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const { act, key } = b.dataset, n = Number(b.dataset.s);
   if (act === 'open') openTitle(key);
   else if (act === 'close') closeSheet();
+  else if (act === 'zoom') openPoster(key);
+  else if (act === 'trailer') openTrailer(key);
+  else if (act === 'vclose') leaveViewer();
+  else if (act === 'vnext') trailerNext();
+  else if (act === 'shuffle') { loadDiscover(true); scrollTo(0, 0); }
   else if (act === 'login') { authMode = 'in'; vAuth(); }
   else if (act === 'logout') sb.auth.signOut();
   else if (act === 'forgot') {
@@ -1469,8 +1602,10 @@ document.addEventListener('click', ev => {
     mutate(key, e => { if (was) { delete e.h; e.lw = Date.now(); } else e.h = 1; }, true).then(() => toast(was ? 'Back in Continue watching.' : 'Moved to Unfinished. It stays there until you resume it.')); }
 });
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && viewerOpen()) { leaveViewer(); return; }
   if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card, .mt')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.pz')) { ev.preventDefault(); openPoster(ev.target.dataset.key); }
 });
 /* ---------- rating by stars: the value follows the finger and is saved when it lifts ---------- */
 let starDrag = null, starKeyT;
@@ -1551,7 +1686,8 @@ function setupNotice() {
   const el = $('#v-setup'); el.hidden = false;
   el.innerHTML = `<div class="sec"><h2>Finish setting up</h2><p class="empty">This site is missing settings in <code>config.js</code> in its GitHub repository:</p><ol>${miss.join('')}</ol></div>`;
 }
-{ const ds = $('#d-sort'), tr = ds && ds.querySelector('[value="trending"]'); if (tr && !ds.querySelector('[value="new"]')) tr.insertAdjacentHTML('afterend', '<option value="new">New</option>'); }
+{ const ds = $('#d-sort'), tn = ds && ds.querySelector('[value="trending"]'); if (tn && !ds.querySelector('[value="new"]')) tn.insertAdjacentHTML('afterend', '<option value="new">New</option>'); if (ds && !ds.querySelector('[value="random"]')) ds.insertAdjacentHTML('beforeend', '<option value="random">Random</option>'); }
+if (!$('#viewer')) document.body.insertAdjacentHTML('beforeend', '<div id="viewer" hidden role="dialog" aria-modal="true"><button class="x vx" data-act="vclose" aria-label="Close">×</button><div id="viewer-in"></div></div>');
 { const ls = $('#l-status'), w = ls && ls.querySelector('[value="watching"]'); if (w && !ls.querySelector('[value="unfinished"]')) w.insertAdjacentHTML('afterend', '<option value="unfinished">Unfinished</option>'); }
 { const f = document.querySelector('#v-list .filters');   // search, genre and custom-list filters for My list
   if (f && !$('#l-q')) {
@@ -1576,7 +1712,7 @@ new MutationObserver(() => { // lock the page behind an open sheet, and let the 
   if (open) { if (!(history.state && history.state.sheet)) history.pushState({ sheet: true }, ''); }
   else if (history.state && history.state.sheet) history.back();
 }).observe($('#scrim'), { attributes: true, attributeFilter: ['hidden'] });
-addEventListener('popstate', () => { if (!$('#scrim').hidden) closeSheet(); });
+addEventListener('popstate', () => { if (viewerOpen()) { closeViewer(); return; } if (!$('#scrim').hidden) closeSheet(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && user && loaded && Date.now() - lastLoad > 120000) { loadMine(true); loadSocial(); } });
 (function () { // pull the sheet down to close it
   const sheet = $('#sheet'); let y0 = null, x0 = 0, dy = 0, drag = false;
