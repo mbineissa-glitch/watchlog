@@ -112,6 +112,24 @@ window.KPM = {
         ar: "وفيّ لـCapcom. يتعامل مع الشواية كأنها معركة زعيم.",
         kw: "ولاؤه لـCapcom. يتعامل ويا الشواية كأنها بوس فايت."
       }
+    },
+    {
+      id: "mahmoud", photo: "img/mahmoud.jpg", face: "img/mahmoud-face.jpg",
+      name: { en: "Mahmoud Rashwan", ar: "محمود رشوان" },
+      first: { en: "Mahmoud", ar: "محمود" },
+      role: { en: "The Mystery Guest", ar: "الضيف الغامض" },
+      line: {
+        en: "I don't actually know him. Great smile though.",
+        ar: "بصراحة، لا أعرفه. لكن ابتسامته رائعة.",
+        kw: "والله ما أعرفه. بس ابتسامته حلوة."
+      }
+    },
+    {
+      id: "haider", photo: "img/haider.svg", face: "img/haider-face.svg",
+      name: { en: "Haider", ar: "حيدر" },
+      first: { en: "Haider", ar: "حيدر" },
+      role: { en: "", ar: "" },
+      line: { en: "", ar: "" }
     }
   ],
 
