@@ -263,11 +263,14 @@
 
   const backend = DEMO ? demoBackend() : supaBackend();
 
-  let loadFailed = false;
+  let loadFailed = false, lastSeen = '';
   async function load() {
     try {
       const d = await backend.load();
       const mine = saving || queued ? answerOf(S.me) : null; // don't let a refresh undo a tap that is still saving
+      const seen = JSON.stringify([d.responses.map(r => [r.member_id, r.slots, r.is_out, r.food]).sort(), d.state]);
+      if (S.loaded && !mine && seen === lastSeen) { loadFailed = false; return; } // nothing new: leave the page alone
+      lastSeen = seen;
       S.responses = new Map(d.responses.map(r => [r.member_id, r]));
       if (mine) S.responses.set(S.me, mine);
       S.state = { costs: [], ...d.state };
