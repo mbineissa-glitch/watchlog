@@ -251,6 +251,7 @@ html[dir="rtl"] .card-line { line-height: 1.65; }
 .who-me strong { display: block; font-size: 19px; font-weight: 600; letter-spacing: var(--track); }
 .who-me button { color: var(--sand-2); font-size: 15px; padding: 4px 0; }
 .who-me button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.who-links { display: flex; flex-wrap: wrap; gap: 0 18px; }
 
 /* ---------- Weekend switch ---------- */
 .seg { margin: 26px 0 16px; display: grid; grid-template-columns: 1fr 1fr; background: var(--tile); border-radius: var(--r-md); padding: 4px; gap: 4px; }

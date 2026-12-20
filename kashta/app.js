@@ -98,6 +98,7 @@
   const mine = () => answerOf(S.me) || blank(S.me);
   const hasAnswered = id => { const r = answerOf(id); return !!r && (r.is_out || r.slots.length > 0); };
   const isIn = id => { const r = answerOf(id); return !!r && !r.is_out; };
+  const hasAny = r => !!r && !!(r.slots.length || r.is_out || r.food_ranks.length || r.vote_cook || r.vote_runner || r.car_seats || r.ride_with || r.pledged);
 
   function tally() {
     const by = {};
@@ -494,7 +495,7 @@
     const el = $('#who');
     if (S.me) {
       const m = MEMBER[S.me];
-      el.innerHTML = `<div class="who-me">${avatar(m)}<div><strong>${esc(t('who.as', { name: L(m.first) }))}</strong><button type="button" data-act="unwho">${esc(t('who.change'))}</button></div></div>`;
+      el.innerHTML = `<div class="who-me">${avatar(m)}<div><strong>${esc(t('who.as', { name: L(m.first) }))}</strong><span class="who-links"><button type="button" data-act="unwho">${esc(t('who.change'))}</button>${hasAny(answerOf(S.me)) ? `<button type="button" data-act="reset">${esc(t('who.reset'))}</button>` : ''}</span></div></div>`;
     } else {
       el.innerHTML = `<h3>${esc(t('who.title'))}</h3><p class="who-hint">${esc(t('who.hint'))}</p>
         <div class="who-faces">${K.members.map(m => `<button type="button" class="face-btn" data-act="who" data-id="${m.id}">${avatar(m)}<span>${esc(nick(m))}</span></button>`).join('')}</div>`;
@@ -813,6 +814,7 @@
     const { act, id } = b.dataset;
     if (act === 'who') { S.me = id; store.set('kpm-me', id); backend.iAm(); renderLive(); }
     if (act === 'unwho') { S.me = null; store.del('kpm-me'); backend.iAm(); renderLive(); }
+    if (act === 'reset' && S.me && confirm(t('who.resetAsk'))) setMine(() => blank(S.me));
     if (act === 'weekend') { S.weekend = Number(b.dataset.w); S.weekendPicked = true; renderLive(); }
     if (act === 'packtab') { S.packTab = id; renderLive(); }
     if (act === 'slot') setMine(r => { const s = new Set(r.slots); s.has(id) ? s.delete(id) : s.add(id); return { slots: [...s], is_out: false }; });
@@ -1247,7 +1249,7 @@
   if (params.has('setup') || params.has('admin')) openAdmin();
 
   // Phones keep the page for a few minutes. When a newer build is published, reload once to pick it up.
-  const BUILD = 7;
+  const BUILD = 8;
   function checkBuild() {
     if (DEMO) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => {
