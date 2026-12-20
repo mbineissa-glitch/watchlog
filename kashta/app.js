@@ -458,10 +458,12 @@
 
     renderLive();
     if ($('#adminSheet').open) renderAdmin();
+    if (window.KPM_GAMES_UI) window.KPM_GAMES_UI.render();
   }
 
   /* ---------- Render: everything that follows the answers ---------- */
   function renderLive() {
+    if (window.KPM_GAMES_UI) window.KPM_GAMES_UI.live();
     const by = tally(), plan = computePlan(by), score = foodScore(), win = foodWinner(score), roles = allRoles(), cars = carList();
     renderHero();
     renderSpecs(plan);
@@ -1099,7 +1101,7 @@
         try {
           const res = await backend.rpc('kashta_admin_setup', { p_token: setupToken, p_pin: a });
           if (res !== 'ok') return (msg.textContent = t(res === 'bad_pin' ? 'admin.bad_pin' : res === 'locked' ? 'admin.locked' : 'admin.setupBad'));
-          S.pin = a; params.delete('setup');
+          S.pin = a; store.set('kpm-host', a); params.delete('setup');
           history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
           renderAdmin();
         } catch (err) { console.error(err); msg.textContent = t('err.save'); }
@@ -1117,7 +1119,8 @@
         try {
           const res = await backend.rpc('kashta_admin_check', { p_pin: pin });
           if (res !== 'ok') { f.pin.value = ''; return (msg.textContent = t('admin.' + (['no', 'locked', 'unset'].includes(res) ? res : 'no'))); }
-          S.pin = pin; S.draft = null; renderAdmin();
+          S.pin = pin; store.set('kpm-host', pin); S.draft = null; renderAdmin();
+          if (window.KPM_GAMES_UI) window.KPM_GAMES_UI.render();
         } catch (err) { console.error(err); msg.textContent = t('err.load'); }
       });
       return;
@@ -1213,7 +1216,7 @@
   async function adminCall(fn, args) {
     try {
       const res = await backend.rpc(fn, { p_pin: S.pin, ...args });
-      if (res !== 'ok') { if (res === 'no' || res === 'locked') { S.pin = null; renderAdmin(); } toast(t('admin.' + (res === 'locked' ? 'locked' : 'no')), true); return false; }
+      if (res !== 'ok') { if (res === 'no' || res === 'locked') { S.pin = null; store.del('kpm-host'); renderAdmin(); if (window.KPM_GAMES_UI) window.KPM_GAMES_UI.render(); } toast(t('admin.' + (res === 'locked' ? 'locked' : 'no')), true); return false; }
       await load(); return true;
     } catch (err) { console.error(err); toast(t('err.save'), true); return false; }
   }
@@ -1247,6 +1250,10 @@
     return lines.join('\n');
   }
 
+  // The games (games-app.js) draw with the same pieces.
+  window.KPM_APP = { S, K, C, $, $$, esc, t, L, nick, avatar, toast, store, params, DEMO, reduceMotion, rtl, SLOTS, MEMBER, weekday, dayMonth, lock, check, cross,
+    rpc: (fn, args) => backend.rpc(fn, args), openAdmin: () => openAdmin() };
+
   /* ---------- Go ---------- */
   renderStatic();
   initRules();
@@ -1261,7 +1268,7 @@
   if (params.has('setup') || params.has('admin')) openAdmin();
 
   // Phones keep the page for a few minutes. When a newer build is published, reload once to pick it up.
-  const BUILD = 9;
+  const BUILD = 10;
   function checkBuild() {
     if (DEMO) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => {

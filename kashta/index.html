@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 
@@ -69,6 +69,7 @@
     <a href="#place" data-i18n="jump.place"></a>
     <a href="#sound" data-i18n="jump.sound"></a>
     <a href="#rules" data-i18n="jump.rules"></a>
+    <a href="#games" data-i18n="jump.games"></a>
   </div>
 </nav>
 
@@ -186,6 +187,12 @@
   </div>
 </section>
 
+<!-- Games: locked behind a countdown until 9 pm on kashta day. Drawn by games-app.js. -->
+<section class="section" id="games">
+  <div class="head"><h2 data-i18n="games.title"></h2><p data-i18n="games.sub"></p></div>
+  <div class="wrap" id="gamesBody"></div>
+</section>
+
 <section class="section" id="last">
   <div class="head"><h2 data-i18n="last.title"></h2><p data-i18n="last.sub"></p></div>
   <div class="rail rail-photos" id="lastRail" tabindex="0"></div>
@@ -211,7 +218,9 @@
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
-<script src="content.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="content.js?v=10"></script>
+<script src="games.js?v=10"></script>
+<script src="app.js?v=10"></script>
+<script src="games-app.js?v=10"></script>
 </body>
 </html>
