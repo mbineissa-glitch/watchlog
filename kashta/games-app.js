@@ -211,14 +211,12 @@
     const fresh = ok.filter(c => c.id !== KO.lastCat);
     return (fresh.length ? fresh : ok)[rand((fresh.length ? fresh : ok).length)].id;
   }
-  function drawQuestion(catId) {
-    let c = CATS.find(x => x.id === catId), free = freeIn(c);
-    if (!free.length) {
-      const other = CATS.filter(x => freeIn(x).length);
-      if (!other.length) { KO.used = []; return drawQuestion(catId); }
-      c = other[rand(other.length)]; free = freeIn(c);
-    }
-    const i = free[rand(free.length)];
+  // Any unused question from the categories picked at the start; starts over if they all run out.
+  function drawQuestion() {
+    const picked = CATS.filter(c => (KO.cats || CATS.map(x => x.id)).includes(c.id));
+    const pool = picked.flatMap(c => freeIn(c).map(i => [c, i]));
+    if (!pool.length) { KO.used = KO.used.filter(u => !picked.some(c => u.startsWith(c.id + ':'))); return drawQuestion(); }
+    const [c, i] = pool[rand(pool.length)];
     KO.used.push(`${c.id}:${i}`);
     return { c: c.id, i, o: shuffle([1, 2, 3, 4]) };
   }
@@ -227,6 +225,7 @@
     const host = isHost();
     if (!host) return `<div class="ko-watch">${bracketSvg}<p class="g-note">${esc(t('games.watch.ko'))}</p>
       <div class="ko-cats">${CATS.map(c => `<span class="chip-s">${c.icon} ${esc(L(c.name))}</span>`).join('')}</div></div>`;
+    // (guests don't see the host's picks: those live on the host's phone)
     if (!KO) return koSetup();
     if (KO.champ) return koChamp();
     if (duel()) return koDuel();
@@ -236,11 +235,15 @@
   function koSetup() {
     const on = new Set(U.koPlayers || K.members.map(m => m.id));
     U.koPlayers = [...on];
+    const cats = new Set(U.koCats || CATS.map(c => c.id));
+    U.koCats = [...cats];
     return `<div class="who g-who"><h3>${esc(t('ko.players'))}</h3><p class="who-hint">${esc(t('ko.playersHint'))}</p>
       <div class="who-faces">${K.members.map(m => `<button type="button" class="face-btn g-face ${on.has(m.id) ? 'is-sel' : 'is-off'}" data-g="kplayer" data-id="${m.id}">${avatar(m)}<span>${esc(nick(m))}</span></button>`).join('')}</div></div>
-      <div class="ko-cats">${CATS.map(c => `<span class="chip-s">${c.icon} ${esc(L(c.name))}</span>`).join('')}</div>
-      <button type="button" class="pill g-spin" data-g="kdraw" ${on.size >= 2 ? '' : 'disabled'}>${esc(t('ko.draw'))}</button>
-      ${on.size < 2 ? `<p class="g-note">${esc(t('ko.min'))}</p>` : ''}`;
+      <div class="who g-who"><h3>${esc(t('ko.cats'))}</h3><p class="who-hint">${esc(t('ko.catsHint'))}</p>
+        <div class="ko-pick">${CATS.map(c => `<button type="button" class="ko-catbtn ${cats.has(c.id) ? 'is-on' : ''}" data-g="kcatpick" data-id="${c.id}" aria-pressed="${cats.has(c.id)}">
+          <span aria-hidden="true">${c.icon}</span>${esc(L(c.name))}<small>${c.qs.length}</small></button>`).join('')}</div></div>
+      <button type="button" class="pill g-spin" data-g="kdraw" ${on.size >= 2 && cats.size ? '' : 'disabled'}>${esc(t('ko.draw'))}</button>
+      ${on.size < 2 ? `<p class="g-note">${esc(t('ko.min'))}</p>` : !cats.size ? `<p class="g-note">${esc(t('ko.minCat'))}</p>` : ''}`;
   }
 
   const pname = id => esc(nick(MEMBER[id]));
@@ -275,7 +278,7 @@
     const side = (id, sc, win) => `<div class="ko-p ${win === true ? 'is-win' : win === false ? 'is-lose' : ''}">${avatar(MEMBER[id], 'av av-xl')}<b>${pname(id)}</b><span class="ko-score">${sc}</span></div>`;
     let h = `<div class="ko-vs">${side(d.a, o.a, o.w == null ? null : o.w === 0)}<span class="ko-vs-word">${esc(t('ko.vs'))}</span>${side(d.b, o.b, o.w == null ? null : o.w === 1)}</div>`;
 
-    if (!st.cat || !st.go) {
+    if (!st.go) {
       h += `<div class="ko-roul ${st.cat ? 'is-set' : ''}" id="kRoul"><span class="ko-roul-k">${esc(t('ko.cat'))}</span>
         <b id="kRoulName">${cat ? `${cat.icon} ${esc(L(cat.name))}` : '?'}</b></div>
         ${st.cat ? `<button type="button" class="pill g-spin" data-g="kgo">${esc(t('ko.start'))}</button>`
@@ -290,7 +293,7 @@
         <p class="g-reset"><button type="button" class="btn-text" data-g="kundo">${esc(t('ko.undo'))}</button></p>`;
     }
     const n = st.hist.length;
-    if (!st.qs[n]) { st.qs[n] = drawQuestion(st.cat); saveKO(); }
+    if (!st.qs[n]) { st.qs[n] = drawQuestion(); saveKO(); }
     const q = st.qs[n], qc = CATS.find(c => c.id === q.c), Q = qc.qs[q.i];
     h += `<div class="ko-q">
         <p class="ko-qn">${esc(o.sudden ? t('ko.sudden') : t('ko.q', { n: n + 1 }))} <span class="chip-s ${o.sudden ? 'is-no' : 'is-hot'}">${qc.icon} ${esc(L(qc.name))}</span></p>
@@ -368,13 +371,17 @@
       const on = new Set(U.koPlayers); on.has(id) ? on.delete(id) : on.add(id);
       U.koPlayers = K.members.map(m => m.id).filter(x => on.has(x)); paneOnly(); return;
     }
+    if (g === 'kcatpick') {
+      const on = new Set(U.koCats); on.has(id) ? on.delete(id) : on.add(id);
+      U.koCats = CATS.map(c => c.id).filter(x => on.has(x)); paneOnly(); return;
+    }
     if (g === 'kdraw') {
-      KO = { players: [...U.koPlayers], rounds: [], hadBye: [], used: [], lastCat: null, cur: null, champ: null };
+      KO = { players: [...U.koPlayers], cats: [...U.koCats], rounds: [], hadBye: [], used: [], lastCat: null, cur: null, champ: null };
       newRound(KO.players); saveKO(); paneOnly(); return;
     }
     if (g === 'kplay') {
       KO.cur = Number(b.dataset.i);
-      const d = duel(); if (!d.d) d.d = { cat: null, go: false, qs: [], hist: [], score: [0, 0] };
+      const d = duel(); if (!d.d) d.d = { cat: null, go: true, qs: [], hist: [], score: [0, 0] };
       U.reveal = false; saveKO(); paneOnly(); scrollPane(); return;
     }
     if (g === 'kcat') return rollCategory();

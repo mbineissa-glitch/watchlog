@@ -862,3 +862,11 @@ html[dir="rtl"] .wr-text { line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) {
   .w-result, .ko-champ, .ko-roul.is-set b { animation: none; }
 }
+
+.ko-pick { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; }
+.ko-catbtn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 980px;
+  background: var(--tile-2); color: var(--ink-3); font-size: 15px; font-weight: 600; touch-action: manipulation; transition: background .2s, color .2s;
+}
+.ko-catbtn small { font-size: 12px; font-weight: 600; color: inherit; opacity: .7; }
+.ko-catbtn.is-on { background: rgba(255, 154, 60, .16); color: var(--ember); box-shadow: inset 0 0 0 1.5px rgba(255, 154, 60, .5); }
