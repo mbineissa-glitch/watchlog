@@ -81,7 +81,7 @@ window.KPM = {
       }
     },
     {
-      id: "mohammed-k", photo: null, face: null, tone: "#b79ad9", icon: "🎙",
+      id: "mohammed-k", photo: "img/mohammed-k.jpg", face: "img/mohammed-k-face.jpg", tone: "#b79ad9", icon: "🎙",
       name: { en: "Mohammed AlKoumi", ar: "محمد الكومي" },
       first: { en: "Mohammed", ar: "محمد" }, short: { en: "Mohammed K.", ar: "محمد الكومي" },
       role: { en: "Head of Tarab", ar: "مدير الطرب", kw: "مسؤول الطرب" },
@@ -95,11 +95,11 @@ window.KPM = {
       id: "mohammed-m", photo: null, face: null, tone: "#e08a5f", icon: "✳️",
       name: { en: "Mohammed AlMutairi", ar: "محمد المطيري" },
       first: { en: "Mohammed", ar: "محمد" }, short: { en: "Mohammed M.", ar: "محمد المطيري" },
-      role: { en: "The Claude Fan", ar: "عاشق Claude", kw: "مدمن Claude" },
+      role: { en: "The Claude Expert", ar: "خبير Claude", kw: "راعي Claude" },
       line: {
-        en: "Claude's biggest fan. Yes, the banker built this page with it. No, he isn't over it.",
-        ar: "أكبر معجبي Claude. نعم، المصرفي بنى هذه الصفحة به. ولا، لم يتجاوز الموضوع بعد.",
-        kw: "أكبر معجب بـClaude. إي، راعي البنك سوّى هالصفحة فيه. ولا، للحين ما طاف الموضوع."
+        en: "Knows Claude better than any of us. This whole page was built with Claude, in his honour.",
+        ar: "يعرف Claude أكثر من أي واحد فينا. هذه الصفحة كلها بُنيت بمساعدة Claude، تكريماً له.",
+        kw: "يعرف Claude أكثر منا كلنا. هالصفحة كلها مسوّينها بمساعدة Claude، وعلى شرفه."
       }
     },
     {
@@ -281,7 +281,7 @@ window.KPM = {
       "pledge.anon": "Tap your face first, then sign.",
       "pledge.btn": "I solemnly swear", "pledge.done": "Signed. No take-backs.", "pledge.undo": "Withdraw, like a coward",
       "pledge.signed": "Signed so far", "pledge.nobody": "Nobody yet. Be the first.",
-      "pledge.fine": "By tapping the button you accept the house rules in full. Offences include work talk, promotion-cycle analysis, politics, “quick questions” and bringing a pet. Penalties, applied at the organizer's sole and unreasonable discretion, may include: washing every pot and the grill; a solo run to the jam'iya for ice; surrender of the aux cable until sunrise; the chair with the wobbly leg; paying for the next round of karak; and having your promotion discussed loudly by people who know nothing about it. Appeals are heard by the fire. The fire does not listen.",
+      "pledge.fine": "By tapping the button you accept the house rules in full. Offences include work talk, promotion-cycle analysis, politics, “quick questions” and bringing a pet. Penalties, applied at the organizer's sole and unreasonable discretion: washing the pots; dismantling the whole setup; collecting the garbage; and, for the worst offenders, the ride back home with Salem Al Omar. Appeals are heard by the fire. The fire does not listen.",
       "pass.title": "Your pass.", "pass.sub": "Everything that's yours, in one place.",
       "pass.anon": "Tap your face above to see your pass.",
       "pass.when": "When", "pass.job": "Your job", "pass.ride": "Your ride", "pass.share": "Your share", "pass.pledge": "Pledge",
@@ -399,7 +399,7 @@ window.KPM = {
       "pledge.anon": "اختر صورتك أولاً، ثم وقّع.",
       "pledge.btn": "أتعهّد وأبصم", "pledge.done": "تم التوقيع. ولا تراجع.", "pledge.undo": "أسحب توقيعي، كالجبناء",
       "pledge.signed": "الموقّعون حتى الآن", "pledge.nobody": "لا أحد بعد. كن الأول.",
-      "pledge.fine": "بضغطك على الزر تكون قد وافقت على قوانين الكشتة كاملة. المخالفات تشمل: حديث العمل، تحليل دورة الترقيات، السياسة، «سؤال سريع»، وإحضار حيوان أليف. العقوبات، وتُطبَّق حسب مزاج المنظّم وحده، قد تشمل: غسل كل الأواني والشواية، مشواراً منفرداً إلى الجمعية لشراء الثلج، مصادرة كيبل الـAUX حتى الشروق، الكرسي ذا الرِّجل المهزوزة، دفع ثمن الكرك القادم، ومناقشة ترقيتك بصوت عالٍ من أشخاص لا يعرفون عنها شيئاً. الاعتراض يُقدَّم إلى النار. والنار لا تسمع.",
+      "pledge.fine": "بضغطك على الزر تكون قد وافقت على قوانين الكشتة كاملة. المخالفات تشمل: حديث العمل، تحليل دورة الترقيات، السياسة، «سؤال سريع»، وإحضار حيوان أليف. العقوبات، وتُطبَّق حسب مزاج المنظّم وحده: غسل الأواني، تفكيك العدّة كاملة، جمع القمامة، ولأصحاب المخالفات الكبرى: طريق العودة إلى البيت مع سالم العمر. الاعتراض يُقدَّم إلى النار. والنار لا تسمع.",
       "pass.title": "تذكرتك.", "pass.sub": "كل ما يخصّك في مكان واحد.",
       "pass.anon": "اختر صورتك في الأعلى لتظهر تذكرتك.",
       "pass.when": "الموعد", "pass.job": "مهمتك", "pass.ride": "سيارتك", "pass.share": "حصّتك", "pass.pledge": "التعهّد",
@@ -514,7 +514,7 @@ window.KPM = {
       "pledge.anon": "اختار صورتك أول، وبعدين وقّع.",
       "pledge.done": "وقّعت. وماكو تراجع.", "pledge.undo": "أسحب توقيعي، مثل الجبان",
       "pledge.signed": "اللي وقّعوا", "pledge.nobody": "للحين محد وقّع. كن الأول.",
-      "pledge.fine": "بضغطتك على الزر، إنت موافق على كل قوانين الكشتة. المخالفات تشمل: سوالف الدوام، تحليل الترقيات، السياسة، «سؤال سريع»، وإنك تييب حيوانك وياك. العقوبات، وهي على مزاج المنظّم ومالها استئناف، ممكن تكون: غسيل كل المواعين والشواية، مشوار للجمعية بروحك عشان الثلج، مصادرة الـAUX لين الفجر، الكرسي اللي ريله تهتز، الكرك الياي على حسابك، وإن الربع يناقشون ترقيتك بصوت عالي وهم ما يدرون عنها شي. الاعتراض ينرفع للنار. والنار ما تسمع.",
+      "pledge.fine": "بضغطتك على الزر، إنت موافق على كل قوانين الكشتة. المخالفات تشمل: سوالف الدوام، تحليل الترقيات، السياسة، «سؤال سريع»، وإنك تييب حيوانك وياك. العقوبات، وهي على مزاج المنظّم ومالها استئناف: غسيل المواعين، تفكيك كل الأغراض، لمّ الزبالة، واللي مخالفته كبيرة: الردّة للبيت ويا سالم العمر. الاعتراض ينرفع للنار. والنار ما تسمع.",
       "pass.sub": "كل اللي يخصّك بمكان واحد.", "pass.anon": "اختار صورتك فوق عشان تطلع تذكرتك.",
       "pass.when": "متى", "pass.job": "شغلك", "pass.share": "قَطّتك",
       "pass.nojob": "ضيف شرف. بس تعال.", "pass.noride": "للحين مو مرتّبة",

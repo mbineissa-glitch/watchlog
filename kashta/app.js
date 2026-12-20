@@ -1247,7 +1247,7 @@
   if (params.has('setup') || params.has('admin')) openAdmin();
 
   // Phones keep the page for a few minutes. When a newer build is published, reload once to pick it up.
-  const BUILD = 5;
+  const BUILD = 6;
   function checkBuild() {
     if (DEMO) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => {
