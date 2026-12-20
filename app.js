@@ -36,7 +36,7 @@ const settled = () => authReady && (!user || loaded || loadFailed);
 const waitReady = () => settled() ? Promise.resolve() : new Promise(r => waiters.push(r));
 function settle() { if (settled()) waiters.splice(0).forEach(r => r()); }
 if (sb) { try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c && c.uid && c.mine) { mine = c.mine; cachedUid = c.uid; cached = true; } } catch (err) { /* no saved copy */ } }
-const SKELETON = '<div class="sec"><div class="hline sk" style="height:58px"></div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
+const SKELETON = '<p class="greet">&nbsp;</p><div class="sec"><div class="hline sk" style="height:58px"></div></div><div class="sec"><div class="clist">' + '<div class="crow sk" style="height:84px"></div>'.repeat(3) + '</div></div>';
 let view = 'home', cur = null, authMode = null;
 const disc = { k: 'film', sort: 'popular', page: 0, pages: 1, items: [], q: '', busy: false, token: 0 };
 const RND = 'wl-rnd-v1', rndUsed = new Set(), RND_GUESS = { film: 60, show: 30, anime: 10, animefilm: 4 };   // Random order: how many pages each category has (learnt on first use), and the pages already drawn in this mix
@@ -53,6 +53,13 @@ const lf = { k: 'all', st: 'all', sort: 'recent', q: '', g: '', list: '', ren: f
 const plain = t => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim();
 const up = { loaded: false, film: [], show: [], anime: [] };
 const lite = {};   // key -> light info from list results
+const BDK = 'wl-bd-v1'; let bdrop = {}, bdT = 0;   // key -> wide backdrop picture, kept on this device only
+try { bdrop = JSON.parse(localStorage.getItem(BDK) || '{}') || {}; } catch (err) { bdrop = {}; }
+function setBd(key, path) {
+  if (!/^\/[\w.-]+$/.test(path || '') || bdrop[key] === path) return;
+  bdrop[key] = path; clearTimeout(bdT);
+  bdT = setTimeout(() => { const ks = Object.keys(bdrop); if (ks.length > 700) ks.slice(0, ks.length - 700).forEach(k => delete bdrop[k]); try { localStorage.setItem(BDK, JSON.stringify(bdrop)); } catch (err) { /* storage full or blocked */ } }, 1500);
+}
 const metaCache = {}; // key -> full meta from details
 const extra = {};  // key -> {overview, vote}
 const seasons = {}; // key:season -> [{i, num, name, date, rt}]
@@ -84,7 +91,7 @@ function toLite(r, media) {
   const date = r.release_date || r.first_air_date || '';
   const o = { media, id: r.id, t: r.title || r.name || 'Untitled', p: r.poster_path || '', date, y: Number(date.slice(0, 4)) || 0,
     k: kindOf(media, r.genre_ids, r.original_language), vote: r.vote_average || 0 };
-  lite[keyOf(media, r.id)] = o;
+  lite[keyOf(media, r.id)] = o; setBd(keyOf(media, r.id), r.backdrop_path);
   if (r.overview || (r.genre_ids && r.genre_ids.length)) brief[keyOf(media, r.id)] = { ov: r.overview || '', gi: r.genre_ids || [] };
   return o;
 }
@@ -124,6 +131,7 @@ async function seasonTrailer(key, m) {   // shows: the trailer of the season you
 async function fetchMeta(media, id) {
   const d = await tm('/' + media + '/' + id, media === 'tv' ? { append_to_response: 'external_ids' } : {});
   const k = kindOf(media, (d.genres || []).map(g => g.id), d.original_language);
+  setBd(keyOf(media, id), d.backdrop_path);
   const date = d.release_date || d.first_air_date || '';
   const m = { t: d.title || d.name || 'Untitled', p: d.poster_path || '', k, y: Number(date.slice(0, 4)) || 0, date,
     g: (d.genres || []).map(g => g.name).slice(0, 3), at: Date.now() };
@@ -591,7 +599,8 @@ function vHome() {
   const top = list.filter(x => rating(x.e, x.m)).sort((a, b) => rating(b.e, b.m) - rating(a.e, a.m) || (b.e.u || 0) - (a.e.u || 0)).slice(0, 10);
   const go = (st, sort) => `<a class="more" href="#list" data-act="goto" data-st="${st}" data-sort="${sort}">See all</a>`;
   const keep = {}; el.querySelectorAll('.rail[id]').forEach(r => { keep[r.id] = r.scrollLeft; });
-  const html = `<div class="sec"><a class="hline" href="#profile" data-act="stats" aria-label="Your numbers: ${fmtTime(min)} of screen time, ${done} completed, ${fmtTime(mon)} this month. Open all your stats">
+  const hr = new Date().getHours(), first = profile && String(profile.display_name || '').trim().split(/\s+/)[0];
+  const html = `<p class="greet">${hr < 5 ? 'Good evening' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'}${first ? ', ' + esc(first) : ''}.</p><div class="sec"><a class="hline" href="#profile" data-act="stats" aria-label="Your numbers: ${fmtTime(min)} of screen time, ${done} completed, ${fmtTime(mon)} this month. Open all your stats">
     <span class="hl big"><b>${fmtTime(min)}</b><small>Screen time</small></span><span class="hl"><b>${done}</b><small>Completed</small></span><span class="hl"><b>${fmtTime(mon)}</b><small>This month</small></span>
     <span class="uchev" aria-hidden="true">›</span></a></div>
   <div class="sec"><h2>Continue watching${cont.length > 5 ? go('watching', 'recent') : ''}</h2>${cont.length || soon.length ? '<div class="clist">' + cont.slice(0, 5).map(({ key, e, m }) => {
@@ -613,11 +622,36 @@ function vHome() {
   Object.keys(keep).forEach(id => { const r = $('#' + id); if (r) r.scrollLeft = keep[id]; });
 }
 
+const MOODS = {   // TMDB genre filters per mood: g = films and shows, a = anime (added to Animation)
+  epic: { t: 'Epic worlds', g: { movie: '12|14', tv: '10759|10765' }, a: { movie: '14', tv: '10759' } },
+  heart: { t: 'Emotional', g: { movie: '18|10749', tv: '18' }, a: { movie: '18', tv: '18' } },
+  mind: { t: 'Mind-bending', g: { movie: '878|9648', tv: '9648|10765' }, a: { movie: '878', tv: '9648' } },
+  dark: { t: 'Dark intensity', g: { movie: '53|27|80', tv: '80|9648' }, a: { movie: '53', tv: '80' } },
+  short: { t: 'Under 2 hours', ts: 'Short episodes', rt: { movie: [60, 120], tv: [1, 30] } }
+};
+const MOOD_ICON = { epic: '<path d="M12 3l2.2 6.3L20.5 12l-6.3 2.2L12 20.5l-2.2-6.3L3.5 12l6.3-2.7z"/>', heart: '<path d="M12 20s-7-4.4-7-9.6A4 4 0 0 1 12 8a4 4 0 0 1 7 2.4C19 15.600 12 20 12 20z"/>',
+  mind: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.500a4.250 4.250 0 0 0 0 8.500a4.250 4.250 0 0 1 0 8.500"/>', dark: '<path d="M19 14.500A7.500 7.500 0 0 1 9.500 5a7.500 7.500 0 1 0 9.500 9.500z"/>', short: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>' };
+const moodOn = () => (disc.mood && MOODS[disc.mood] && disc.k !== 'foryou' && !disc.q.trim()) ? MOODS[disc.mood] : null;
+function moodsHTML() {
+  const series = disc.k === 'show' || disc.k === 'anime';
+  return '<div class="moods" role="group" aria-label="Pick a mood">' + Object.keys(MOODS).map(id => { const on = disc.mood === id;
+    return `<button class="mood m-${id}${on ? ' on' : ''}" data-act="mood" data-m="${id}" aria-pressed="${on}"><svg viewBox="0 0 24 24" aria-hidden="true">${MOOD_ICON[id]}</svg><span>${series && MOODS[id].ts ? MOODS[id].ts : MOODS[id].t}</span></button>`; }).join('') + '</div>';
+}
+function heroHTML() {   // the first title of the list that has a wide picture, shown large
+  const o = disc.items.find(x => bdrop[keyOf(x.media, x.id)]); if (!o) return '';
+  const key = keyOf(o.media, o.id), e = mine[key], sc = o.vote ? ' · ★ ' + fmtR(o.vote) : '';
+  return `<div class="hero" data-act="open" data-key="${key}" role="button" tabindex="0" aria-label="Open ${esc(o.t)}" style="background-image:url(${IMG}w780${esc(bdrop[key])})">
+    <div class="hin"><span class="hk">${KIND[o.k]}${o.y ? ' · ' + o.y : ''}${sc}</span><b>${esc(o.t)}</b>
+    <span class="hbtns"><span class="btn pri">Open</span><button class="btn${e && e.f ? ' on' : ''}" data-act="flag" data-key="${key}">⚑ ${e && e.f ? 'Flagged' : 'Flag'}</button></span></div></div>`;
+}
 function listReq(page) {
   const k = disc.k, media = (k === 'film' || k === 'animefilm') ? 'movie' : 'tv', anime = k === 'anime' || k === 'animefilm';
-  if (disc.sort === 'trending' && !anime) return ['/trending/' + media + '/week', { page }, media];
+  const md = moodOn();
+  if (disc.sort === 'trending' && !anime && !md) return ['/trending/' + media + '/week', { page }, media];
   const p = { page, include_adult: 'false' };
   if (anime) { p.with_genres = 16; p.with_original_language = 'ja'; }
+  if (md && md.rt) { p['with_runtime.gte'] = md.rt[media][0]; p['with_runtime.lte'] = md.rt[media][1]; }
+  else if (md) p.with_genres = anime ? '16,' + md.a[media] : md.g[media];
   if (disc.sort === 'random') {   // a random page of the well-rated titles of any year; the page number is picked by the caller
     p.sort_by = 'vote_count.desc'; p['vote_average.gte'] = media === 'movie' && !anime ? 6.5 : 7; p['vote_count.gte'] = anime ? (media === 'movie' ? 60 : 40) : media === 'movie' ? 400 : 100;
     return ['/discover/' + media, p, media];
@@ -629,13 +663,13 @@ function listReq(page) {
   }
   if (disc.sort === 'popular') p.sort_by = 'vote_count.desc';
   else if (disc.sort === 'trending') p.sort_by = 'popularity.desc';
-  else { p.sort_by = 'vote_average.desc'; p['vote_count.gte'] = anime ? 200 : media === 'movie' ? 3000 : 1000; }
+  else { p.sort_by = 'vote_average.desc'; p['vote_count.gte'] = Math.round((anime ? 200 : media === 'movie' ? 3000 : 1000) / (md ? 3 : 1)); }
   return ['/discover/' + media, p, media];
 }
 async function loadDiscover(reset) {
   if (!hasTmdb) return;
   if (disc.k === 'foryou' && !disc.q.trim()) { disc.token++; disc.items = []; disc.page = 0; disc.pages = 1; disc.busy = false; vDiscover(); loadForYou(); return; }
-  if (reset) { disc.page = 0; disc.pages = 1; disc.items = []; disc.token++; if (disc.rk !== disc.k) rndSeen.clear(); disc.rk = disc.k; rndUsed.forEach(u => rndSeen.add(u)); rndUsed.clear(); }
+  if (reset) { disc.page = 0; disc.pages = 1; disc.items = []; disc.token++; { const rk = disc.k + ':' + (disc.mood || ''); if (disc.rk !== rk) rndSeen.clear(); disc.rk = rk; } rndUsed.forEach(u => rndSeen.add(u)); rndUsed.clear(); }
   else if (disc.busy || disc.page >= disc.pages) return;
   const token = disc.token; disc.busy = true; vDiscover();
   try {
@@ -643,9 +677,9 @@ async function loadDiscover(reset) {
     const page = disc.page + 1, q = disc.q.trim();
     if (q) d = await tm('/search/multi', { query: q, page, include_adult: 'false' });
     else {
-      if (disc.k === 'anime' && disc.sort === 'trending' && page === 1 && aniOk()) { try { const items = await aniTrending(); if (items.length >= 8) d = { lite: items, total_pages: 1 }; } catch (err) { /* TMDB's list instead */ } }
+      if (disc.k === 'anime' && disc.sort === 'trending' && page === 1 && aniOk() && !moodOn()) { try { const items = await aniTrending(); if (items.length >= 8) d = { lite: items, total_pages: 1 }; } catch (err) { /* TMDB's list instead */ } }
       if (!d && disc.sort === 'random') {
-        const cat = disc.k; let rp = rndPage(cat), req = listReq(rp); media = req[2];
+        const cat = disc.k + (moodOn() ? ':' + disc.mood : ''); let rp = rndPage(cat), req = listReq(rp); media = req[2];
         d = rp ? await tm(req[0], req[1]) : { results: [], total_pages: disc.pages };
         if (token !== disc.token) return;
         const tp = Math.max(1, Math.min(d.total_pages || 1, 500)); rndUsed.add(rp);
@@ -668,8 +702,9 @@ function vDiscover() {
   $('#d-sort').disabled = !!disc.q.trim();
   const g = $('#d-grid');
   if (disc.k === 'foryou' && !disc.q.trim()) { $('#d-sort').disabled = true; $('#d-more').hidden = true; put(g, fyHTML()); return; }
-  if (!disc.items.length) put(g, `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`);
-  else put(g, (disc.sort === 'random' && !disc.q.trim() ? `<div class="rbar"><span>A random mix, from any year</span><button class="btn" data-act="shuffle"${disc.busy ? ' disabled' : ''}>↻ Shuffle</button></div>` : '')
+  const top = disc.q.trim() ? '' : moodsHTML();
+  if (!disc.items.length) put(g, top + `<p class="empty" style="grid-column:1/-1">${disc.busy ? 'Loading titles…' : moodOn() ? 'Nothing matches this mood here. Tap the mood again to clear it.' : disc.q.trim() ? 'No film, show or anime has that name. Search by the title of the series or film: episode names can\u2019t be searched.' : 'Nothing to show yet.'}</p>`);
+  else put(g, (disc.q.trim() ? '' : heroHTML()) + top + (disc.sort === 'random' && !disc.q.trim() ? `<div class="rbar"><span>A random mix, from any year</span><button class="btn" data-act="shuffle"${disc.busy ? ' disabled' : ''}>↻ Shuffle</button></div>` : '')
     + disc.items.map(o => card(keyOf(o.media, o.id), disc.sort === 'new' && !disc.q.trim() ? Object.assign({ sd: 1 }, o) : o, true)).join(''));
   const more = $('#d-more'); more.hidden = !disc.items.length || disc.page >= disc.pages; more.disabled = disc.busy; more.textContent = disc.busy ? 'Loading…' : 'Load more';
 }
@@ -771,7 +806,7 @@ function vSheet(soft) {
   $('#sheet').classList.add('full');
   const key = cur, m = metaOf(key) || provMeta(key), o = m || lite[key], e = mine[key] || {}, x = extra[key] || {};
   if (!o) { sheetBody().innerHTML = '<button class="x" data-act="close" aria-label="Close">×</button><p class="empty">Loading…</p>'; $('#scrim').hidden = false; return; }
-  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="sh">${o.p ? `<div class="pz" data-act="zoom" data-key="${key}" role="button" tabindex="0" aria-label="Open the poster of ${esc(o.t)}">${poster(key, o, 0, 1)}</div>` : poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
+  let h = `<button class="x" data-act="close" aria-label="Close">×</button><div class="bd"${bdrop[key] ? ` style="background-image:url(${IMG}w780${esc(bdrop[key])})"` : ` style="--h:${hue(o.t)}"`}></div><div class="sh">${o.p ? `<div class="pz" data-act="zoom" data-key="${key}" role="button" tabindex="0" aria-label="Open the poster of ${esc(o.t)}">${poster(key, o, 0, 1)}</div>` : poster(key, o, 0, 1)}<div><h3>${esc(o.t)}</h3>`;
   if (!m) { h += `<div class="meta">${esc(o.y || '')}</div><div class="pills"><span class="pill ${o.k}">${KIND[o.k]}</span></div></div></div><p class="meta">Loading details…</p>`; sheetBody().innerHTML = h; $('#scrim').hidden = false; return; }
   const ser = isSeries(m), rel = released(m), r = rating(e, m), s = stateOf(e, m), uf = ser ? unfin(e, m) : '';
   const epsAll = ser ? (totalEps(m) || m.s.reduce((a, x2) => a + x2.c, 0)) : 0;
@@ -1519,6 +1554,7 @@ document.addEventListener('click', ev => {
   if (act === 'open') openTitle(key);
   else if (act === 'close') closeSheet();
   else if (act === 'zoom') openPoster(key);
+  else if (act === 'mood') { disc.mood = disc.mood === b.dataset.m ? '' : b.dataset.m; loadDiscover(true); }
   else if (act === 'stats') profNext = 'stats';   // the link itself goes to Profile
   else if (act === 'ptab') { profTab = b.dataset.pt === 'stats' ? 'stats' : 'friends'; vProfile(); }
   else if (act === 'trailer') openTrailer(key);
@@ -1615,7 +1651,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && viewerOpen()) { leaveViewer(); return; }
   if (ev.key === 'Escape' && !$('#scrim').hidden) closeSheet();
-  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card, .mt')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.card, .mt, .hero')) { ev.preventDefault(); openTitle(ev.target.dataset.key); }
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('.pz')) { ev.preventDefault(); openPoster(ev.target.dataset.key); }
 });
 /* ---------- rating by stars: the value follows the finger and is saved when it lifts ---------- */
@@ -1754,7 +1790,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && us
 const THEME = 'wl-theme';
 function applyTheme(t) {
   if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme');
-  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.removeAttribute('media'); m.setAttribute('content', t === 'light' ? '#f2f0f6' : '#13111b'); });
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.removeAttribute('media'); m.setAttribute('content', t === 'light' ? '#f5f3ee' : '#0f0f12'); });
   const b = $('#theme-btn'); if (b) b.setAttribute('aria-label', t === 'light' ? 'Switch to dark mode' : 'Switch to light mode');
 }
 { if (!$('#theme-btn')) { const br = document.querySelector('header .brand'); if (br) br.insertAdjacentHTML('beforeend', '<button class="tbtn" id="theme-btn" data-act="theme" aria-label="Switch to light mode" title="Light or dark mode"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>'); }
@@ -1764,7 +1800,7 @@ function applyTheme(t) {
 /* An older saved copy of the page may lack newer sections: add them, and fetch the fresh page once. */
 ['profile', 'friend'].forEach(v => { if (!$('#v-' + v)) { const sec = document.createElement('section'); sec.id = 'v-' + v; sec.dataset.view = v; sec.hidden = true; $('main').appendChild(sec); } });
 (function () {
-  const BUILD = 7, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
+  const BUILD = 8, page = Number((document.querySelector('meta[name="wl-build"]') || {}).content) || 0;
   if (page >= BUILD) return;
   try { if (sessionStorage.getItem('wl-reload') === String(BUILD)) return; sessionStorage.setItem('wl-reload', String(BUILD)); } catch (err) { if (/[?&]v=/.test(location.search)) return; }
   location.replace(location.pathname + '?v=' + Date.now() + location.hash);
