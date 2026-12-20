@@ -49,8 +49,8 @@ window.KPM = {
     },
     {
       id: "salim", photo: "img/salim.jpg", face: "img/salim-face.jpg",
-      name: { en: "Salim Al-Ma'touk", ar: "سالم المعتوق" },
-      first: { en: "Salim", ar: "سالم" }, short: { en: "Salim M.", ar: "سالم المعتوق" },
+      name: { en: "Salem Al-Matoug", ar: "سالم المعتوق" },
+      first: { en: "Salem", ar: "سالم" }, short: { en: "Salem M.", ar: "سالم المعتوق" },
       role: { en: "The Farwa", ar: "الفروة" },
       line: {
         en: "Came dressed for Siberia. Turned out to be right.",
@@ -59,7 +59,7 @@ window.KPM = {
       }
     },
     {
-      id: "abdullah-r", photo: null, face: null, tone: "#e0b34f", icon: "🧱",
+      id: "abdullah-r", photo: "img/abdullah-r.jpg", face: "img/abdullah-r-face.jpg", tone: "#e0b34f", icon: "🧱",
       name: { en: "Abdullah Alrashdan", ar: "عبدالله الرشدان" },
       first: { en: "Abdullah", ar: "عبدالله" }, short: { en: "Abdullah R.", ar: "عبدالله الرشدان" },
       role: { en: "Lego", ar: "ليغو" },
@@ -70,7 +70,7 @@ window.KPM = {
       }
     },
     {
-      id: "salem-o", photo: null, face: null, tone: "#e5896b", icon: "⏰",
+      id: "salem-o", photo: "img/salem-o.jpg", face: "img/salem-o-face.jpg", tone: "#e5896b", icon: "⏰",
       name: { en: "Salem Al Omar", ar: "سالم العمر" },
       first: { en: "Salem", ar: "سالم" }, short: { en: "Salem O.", ar: "سالم العمر" },
       role: { en: "The Usual Suspect", ar: "المشتبه به الدائم", kw: "المتهم الأول" },
@@ -318,7 +318,7 @@ window.KPM = {
       "dress.1": "The Classic", "dress.1.d": "Dishdasha, bisht and shmagh. Timeless.",
       "dress.2": "The Comedian", "dress.2.d": "Wear something funny. Commit to the bit.",
       "dress.3": "The Traffic Cone", "dress.3.d": "Flashy colours. We came to see stars, not you.",
-      "dress.4": "The Farwa", "dress.4.d": "Reference unit: Salim. Approved on sight.",
+      "dress.4": "The Farwa", "dress.4.d": "Reference unit: Salem M. Approved on sight.",
       "stamp.ok": "Approved", "stamp.no": "Denied",
       "rules.title": "House rules.", "rules.sub": "Swipe through, or let it play.", "rules.ban": "Banned", "rules.ok": "Allowed",
       "r1": "Work talk", "r2": "The promotion cycle", "r3": "Politics", "r4": "“Quick question about that ticket”", "r9": "Pets",
