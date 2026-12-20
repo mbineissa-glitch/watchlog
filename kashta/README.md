@@ -44,3 +44,8 @@ delete, cannot change the plan, and cannot see watchlog data. Organizer actions 
 PIN-checked database functions, with a lockout after eight wrong tries.
 
 Add `?demo` to the address to try the page with made-up answers that are never saved.
+
+## Publishing an update
+
+Bump the number in three places so open phones pick the new build up by themselves: `BUILD` in
+`app.js`, `version.json`, and the `?v=` on the three files in `index.html`.

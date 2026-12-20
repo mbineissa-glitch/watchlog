@@ -1246,6 +1246,20 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   if (params.has('setup') || params.has('admin')) openAdmin();
 
+  // Phones keep the page for a few minutes. When a newer build is published, reload once to pick it up.
+  const BUILD = 5;
+  function checkBuild() {
+    if (DEMO) return;
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => {
+      if (v.build > BUILD && params.get('b') !== String(v.build)) {
+        params.set('b', v.build);
+        location.replace(location.pathname + '?' + params + location.hash);
+      }
+    }).catch(() => {});
+  }
+  checkBuild();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBuild(); });
+
   console.log('%cKashta Pro Max', 'font:700 28px -apple-system,system-ui;color:#d6bd94');
   console.log('Yes, the business guy built this. Found a bug? Bring it to the kashta. No work talk, though.');
 })();
