@@ -200,16 +200,28 @@
   }
 
   /* ---------- Weather (Open-Meteo, no key needed) ---------- */
+  // One slow or dropped request shouldn't leave the page without a forecast: give up after 8 seconds and try again, four times at most.
+  let wxBusy = false, wxTries = 0;
   async function loadWeather() {
+    if (S.weather || wxBusy) return;
+    wxBusy = true;
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
+    let map = null;
     try {
       const u = `https://api.open-meteo.com/v1/forecast?latitude=${C.PLACE.lat}&longitude=${C.PLACE.lng}` +
         '&hourly=temperature_2m,weather_code,wind_speed_10m&timezone=Asia%2FKuwait&forecast_days=16';
-      const j = await (await fetch(u)).json();
-      const map = new Map();
+      const j = await (await fetch(u, { signal: ctl.signal })).json();
+      map = new Map();
       j.hourly.time.forEach((tm, i) => map.set(tm, { t: j.hourly.temperature_2m[i], code: j.hourly.weather_code[i], wind: j.hourly.wind_speed_10m[i] }));
-      S.weather = map;
-      renderLive();
-    } catch (e) { console.warn('Weather unavailable', e); }
+    } catch (e) {
+      map = null;
+      console.warn('Weather unavailable', e);
+    }
+    clearTimeout(timer);
+    wxBusy = false;
+    if (map) { S.weather = map; renderLive(); }
+    else if (++wxTries < 4) setTimeout(loadWeather, 2500 * wxTries);
+    else renderLive(); // out of tries: stop saying "checking"
   }
   // Hours can run past 24 to reach into the next morning.
   function wx(dateIso, from, to) {
@@ -786,7 +798,7 @@
     const label = `${weekday(day)} ${dayMonth(day)}`;
     const cells = [['am', 7, 12], ['pm', 12, 17], ['eve', 17, 22], ['night', 22, 30]].map(([k, a, b]) => ({ k, w: wx(day, a, b) }));
     if (cells.every(c => !c.w)) {
-      el.innerHTML = `<h3>${esc(t('wx.for', { day: label }))}</h3><p class="wx-note">${esc(t('wx.na'))}</p>`;
+      el.innerHTML = `<h3>${esc(t('wx.for', { day: label }))}</h3><p class="wx-note">${esc(t(S.weather ? 'wx.na' : wxTries < 4 ? 'wx.loading' : 'wx.fail'))}</p>`;
       return;
     }
     const wind = Math.max(...cells.map(c => (c.w ? c.w.wind : 0)));
@@ -1245,11 +1257,11 @@
   loadWeather();
   backend.listen(reloadSoon, n => { S.online = n; renderHero(); });
   setInterval(() => { if (!document.hidden) load(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); if (!S.weather) { wxTries = 0; loadWeather(); } } });
   if (params.has('setup') || params.has('admin')) openAdmin();
 
   // Phones keep the page for a few minutes. When a newer build is published, reload once to pick it up.
-  const BUILD = 8;
+  const BUILD = 9;
   function checkBuild() {
     if (DEMO) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => {
