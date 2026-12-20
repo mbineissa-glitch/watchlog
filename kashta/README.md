@@ -1,7 +1,7 @@
 # Kashta Pro Max
 
 A one-link invite page for the kashta. No sign-in: everyone taps their own face, ticks the
-slots they can make and votes on the food. Answers show up live for everybody.
+slots they can make, ranks the food, votes on who cooks, sorts out a ride and signs the pledge. Answers show up live for everybody.
 
 Live at https://mbineissa-glitch.github.io/watchlog/kashta/
 
@@ -22,6 +22,15 @@ crowd can also make, up to four slots. If the window includes an overnight slot 
 overnight trip, and the meal count, packing list and cost split all follow from that.
 The organizer can lock a time and a food choice, which overrides the votes.
 
+## Jobs, food and cars
+
+- Two jobs are fixed in `content.js` (`roles`). The cook and the jam'iya run go to whoever gets the most
+  nominations; the organizer can assign them instead.
+- Food is a ranked vote: first choice 3 points, second 2, third 1.
+- A driver offers seats and passengers take them. The database refuses a seat that isn't there, so two
+  people tapping at the same moment can't overbook a car.
+- The checklist (`gear` and `buy` in `content.js`) is shared: a tick shows for everyone, with who ticked it.
+
 ## Adding a member
 
 1. Add `img/<id>.jpg` (4:5 portrait) and `img/<id>-face.jpg` (square).
@@ -29,8 +38,8 @@ The organizer can lock a time and a food choice, which overrides the votes.
 
 ## Data and access
 
-Answers live in two tables in the watchlog Supabase project (`kashta_responses`,
-`kashta_state`). The public key can read and write answers and nothing else: it cannot
+Answers live in three tables in the watchlog Supabase project (`kashta_responses`,
+`kashta_state`, `kashta_checks`). The public key can read and write answers and nothing else: it cannot
 delete, cannot change the plan, and cannot see watchlog data. Organizer actions go through
 PIN-checked database functions, with a lockout after eight wrong tries.
 

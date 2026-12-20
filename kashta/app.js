@@ -18,16 +18,28 @@
   const SLOTS = K.days.flatMap(d => d.parts.map(p => ({ id: `${d.id}-${p}`, day: d, part: p, w: d.w })));
   const SLOT_IX = Object.fromEntries(SLOTS.map((s, i) => [s.id, i]));
   const MEMBER = Object.fromEntries(K.members.map(m => [m.id, m]));
+  const FIXED = new Set(K.roles.filter(r => r.fixed).map(r => r.fixed));
+
+  const blank = id => ({ member_id: id, slots: [], is_out: false, food: null, food_ranks: [], vote_cook: null, vote_runner: null, car_seats: null, ride_with: null, pledged: false });
+  // Rows saved by the first build only carry a single food vote: read it as a first choice.
+  const tidy = r => {
+    const x = { ...blank(r.member_id), ...r };
+    x.slots = x.slots || [];
+    x.food_ranks = x.food_ranks && x.food_ranks.length ? x.food_ranks : (x.food ? [x.food] : []);
+    return x;
+  };
 
   const S = {
     lang: ['en', 'ar', 'kw'].includes(params.get('lang')) ? params.get('lang') : (store.get('kpm-lang') || 'en'),
     me: MEMBER[store.get('kpm-me')] ? store.get('kpm-me') : null,
     responses: new Map(),
+    checks: new Map(),
     state: { costs: [] },
     weather: null,
     online: 0,
     weekend: 1,
     weekendPicked: false,
+    packTab: 'gear',
     pin: null,
     draft: null,
     loaded: false
@@ -44,6 +56,7 @@
   const L = o => (o ? (o[S.lang] ?? (S.lang === 'kw' ? o.ar : null) ?? o.en) : '');
   const rtl = () => S.lang !== 'en';
   const locale = () => (S.lang === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn');
+  const comma = () => (rtl() ? '، ' : ', ');
 
   /* ---------- Dates ---------- */
   const dateOf = iso => new Date(iso + 'T12:00:00+03:00');
@@ -65,7 +78,9 @@
   const check = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
   const cross = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   const lock = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 9V7A5 5 0 0 0 7 7v2a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7a3 3 0 0 0-3-3ZM9 7a3 3 0 0 1 6 0v2H9Z"/></svg>';
+  const windIc = '<svg class="wind-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h6"/></svg>';
   const kd = n => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const WINDY = 25;
 
   let toastTimer;
   function toast(msg, bad) {
@@ -79,16 +94,14 @@
 
   /* ---------- Reading the answers ---------- */
   const answerOf = id => S.responses.get(id);
-  const hasAnswered = id => { const r = answerOf(id); return !!r && (r.is_out || (r.slots || []).length > 0); };
+  const mine = () => answerOf(S.me) || blank(S.me);
+  const hasAnswered = id => { const r = answerOf(id); return !!r && (r.is_out || r.slots.length > 0); };
+  const isIn = id => { const r = answerOf(id); return !!r && !r.is_out; };
 
   function tally() {
     const by = {};
     SLOTS.forEach(s => (by[s.id] = []));
-    K.members.forEach(m => {
-      const r = answerOf(m.id);
-      if (!r || r.is_out) return;
-      (r.slots || []).forEach(id => by[id] && by[id].push(m.id));
-    });
+    K.members.forEach(m => { if (isIn(m.id)) answerOf(m.id).slots.forEach(id => by[id] && by[id].push(m.id)); });
     return by;
   }
 
@@ -119,9 +132,8 @@
     }
     const slots = SLOTS.slice(a, b + 1);
     const going = K.members.map(m => m.id).filter(id => slots.some(s => by[s.id].includes(id)));
-    const meals = mealsFor(slots);
     return {
-      slots, going, meals, locked,
+      slots, going, locked, meals: mealsFor(slots),
       kind: slots.some(s => s.part === 'night') ? 'overnight' : 'day',
       first: slots[0], last: slots[slots.length - 1]
     };
@@ -138,17 +150,51 @@
     return meals;
   }
 
-  function foodVotes() {
+  // Ranked food vote: first choice 3 points, second 2, third 1.
+  function foodScore() {
     const by = {};
-    K.foods.forEach(f => (by[f.id] = []));
-    K.members.forEach(m => { const r = answerOf(m.id); if (r && !r.is_out && r.food && by[r.food]) by[r.food].push(m.id); });
+    K.foods.forEach(f => (by[f.id] = { pts: 0, firsts: [] }));
+    K.members.forEach(m => {
+      if (!isIn(m.id)) return;
+      answerOf(m.id).food_ranks.slice(0, 3).forEach((f, i) => { if (!by[f]) return; by[f].pts += 3 - i; if (i === 0) by[f].firsts.push(m.id); });
+    });
     return by;
   }
-  function foodWinner(by = foodVotes()) {
+  function foodWinner(by = foodScore()) {
     if (S.state.food_lock) return S.state.food_lock;
-    let best = null, max = 0;
-    K.foods.forEach(f => { if (by[f.id].length > max) { max = by[f.id].length; best = f.id; } });
+    let best = null;
+    K.foods.forEach(f => {
+      const s = by[f.id];
+      if (s.pts > 0 && (!best || s.pts > by[best].pts || (s.pts === by[best].pts && s.firsts.length > by[best].firsts.length))) best = f.id;
+    });
     return best;
+  }
+
+  // Jobs: fixed ones are set in content.js; voted ones go to whoever has the most nominations.
+  function roleInfo(role) {
+    if (role.fixed) return { id: role.fixed, fixed: true, counts: {} };
+    const counts = {};
+    K.members.forEach(m => { const v = isIn(m.id) && answerOf(m.id)[role.vote]; if (v && MEMBER[v] && !FIXED.has(v)) counts[v] = (counts[v] || 0) + 1; });
+    const locked = S.state[role.lock];
+    if (locked && MEMBER[locked]) return { id: locked, locked: true, counts };
+    let id = null, max = 0;
+    K.members.forEach(m => { if ((counts[m.id] || 0) > max) { max = counts[m.id]; id = m.id; } });
+    return { id, votes: max, counts };
+  }
+  const allRoles = () => K.roles.map(role => ({ role, info: roleInfo(role) }));
+
+  // Cars: a driver offers seats, passengers take them. The database refuses a seat that isn't there.
+  function carList() {
+    return K.members.filter(m => isIn(m.id) && answerOf(m.id).car_seats).map(m => ({
+      id: m.id, seats: answerOf(m.id).car_seats,
+      pax: K.members.filter(p => isIn(p.id) && !answerOf(p.id).car_seats && answerOf(p.id).ride_with === m.id).map(p => p.id)
+    }));
+  }
+  function rideOf(id, cars) {
+    const own = cars.find(c => c.id === id);
+    if (own) return { car: own, driver: true };
+    const w = cars.find(c => c.pax.includes(id));
+    return w ? { car: w } : null;
   }
 
   /* ---------- Weather (Open-Meteo, no key needed) ---------- */
@@ -189,17 +235,17 @@
     if (code <= 77 || code === 85 || code === 86) return '❄️';
     return '⛈';
   }
-  const slotTemp = s => {
+  const slotWx = s => {
     const p = K.parts[s.part], w = wx(s.day.date, p.from, p.to);
-    if (!w) return null;
-    return s.part === 'night' ? w.min : s.part === 'eve' ? w.avg : w.max;
+    return w ? { temp: s.part === 'night' ? w.min : s.part === 'eve' ? w.avg : w.max, wind: w.wind } : null;
   };
 
   /* ---------- Backend ---------- */
+  const R_COLS = 'member_id,slots,is_out,food,food_ranks,vote_cook,vote_runner,car_seats,ride_with,pledged';
   function supaBackend() {
     if (!window.supabase) { // the library didn't load: show the page, and say so when something needs the data
       const down = async () => { throw new Error('Supabase library not loaded'); };
-      return { load: down, save: down, rpc: down, listen() {}, iAm() {} };
+      return { load: down, save: down, tick: down, rpc: down, listen() {}, iAm() {} };
     }
     const client = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
@@ -207,16 +253,22 @@
     let channel;
     return {
       async load() {
-        const [r, s] = await Promise.all([
-          client.from('kashta_responses').select('member_id,slots,is_out,food,updated_at'),
-          client.from('kashta_state').select('lock_start,lock_end,food_lock,costs,note').eq('id', 1).maybeSingle()
+        const [r, s, c] = await Promise.all([
+          client.from('kashta_responses').select(R_COLS),
+          client.from('kashta_state').select('lock_start,lock_end,food_lock,cook_lock,runner_lock,costs,note').eq('id', 1).maybeSingle(),
+          client.from('kashta_checks').select('item,done,by_member')
         ]);
         if (r.error) throw r.error;
         if (s.error) throw s.error;
-        return { responses: r.data, state: s.data || { costs: [] } };
+        if (c.error) throw c.error;
+        return { responses: r.data, state: s.data || { costs: [] }, checks: c.data };
       },
       async save(row) {
         const { error } = await client.from('kashta_responses').upsert(row, { onConflict: 'member_id' });
+        if (error) throw error;
+      },
+      async tick(row) {
+        const { error } = await client.from('kashta_checks').upsert(row, { onConflict: 'item' });
         if (error) throw error;
       },
       async rpc(fn, args) {
@@ -226,9 +278,8 @@
       },
       listen(onChange, onPresence) {
         channel = client.channel('kashta-live', { config: { presence: { key: Math.random().toString(36).slice(2) } } });
+        ['kashta_responses', 'kashta_state', 'kashta_checks'].forEach(table => channel.on('postgres_changes', { event: '*', schema: 'public', table }, onChange));
         channel
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'kashta_responses' }, onChange)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'kashta_state' }, onChange)
           .on('presence', { event: 'sync' }, () => onPresence(Object.keys(channel.presenceState()).length))
           .subscribe(status => { if (status === 'SUBSCRIBED') channel.track({ member: S.me }); });
       },
@@ -239,15 +290,25 @@
   // ?demo runs the page on made-up answers, with nothing sent anywhere. The PIN there is "demo".
   function demoBackend() {
     const rows = params.get('demo') === 'empty' ? [] : [
-      { member_id: 'abdullah', slots: ['w1-fri-pm', 'w1-fri-eve', 'w1-fri-night'], is_out: false, food: 'mashawi' },
-      { member_id: 'saoud', slots: ['w1-fri-eve', 'w1-fri-night', 'w1-sat-am'], is_out: false, food: 'mashawi' },
-      { member_id: 'salim', slots: ['w1-fri-eve', 'w2-fri-eve'], is_out: false, food: 'burgers' }
+      { member_id: 'abdullah', slots: ['w1-fri-pm', 'w1-fri-eve', 'w1-fri-night'], food_ranks: ['mashawi', 'burgers', 'machboos'], vote_cook: 'salim', vote_runner: 'saoud', car_seats: 3, pledged: true },
+      { member_id: 'saoud', slots: ['w1-fri-eve', 'w1-fri-night', 'w1-sat-am'], food_ranks: ['machboos', 'mashawi'], vote_cook: 'salim', vote_runner: 'salim', ride_with: 'abdullah', pledged: true },
+      { member_id: 'salim', slots: ['w1-fri-eve', 'w2-fri-eve'], food_ranks: ['burgers', 'mashawi', 'takeout'], vote_cook: 'saoud', vote_runner: 'saoud' }
     ];
-    let state = { lock_start: null, lock_end: null, food_lock: null, costs: [], note: null };
+    const checks = params.get('demo') === 'empty' ? [] : [{ item: 'lanterns', done: true, by_member: 'abdullah' }, { item: 'firepit', done: true, by_member: 'abdullah' }, { item: 'charcoal', done: true, by_member: 'saoud' }];
+    let state = { lock_start: null, lock_end: null, food_lock: null, cook_lock: null, runner_lock: null, costs: [], note: null };
     let changed = () => {};
     return {
-      async load() { return { responses: rows.map(r => ({ ...r })), state: { ...state } }; },
-      async save(row) { const i = rows.findIndex(r => r.member_id === row.member_id); if (i < 0) rows.push(row); else rows[i] = row; },
+      async load() { return { responses: rows.map(r => ({ ...r })), state: { ...state }, checks: checks.map(c => ({ ...c })) }; },
+      async save(row) {
+        if (row.ride_with) {
+          const d = rows.find(r => r.member_id === row.ride_with);
+          if (!d || !d.car_seats) throw new Error('not driving');
+          if (rows.filter(r => r.ride_with === row.ride_with && r.member_id !== row.member_id).length >= d.car_seats) throw new Error('car full');
+        }
+        const i = rows.findIndex(r => r.member_id === row.member_id);
+        if (i < 0) rows.push(row); else rows[i] = row;
+      },
+      async tick(row) { const i = checks.findIndex(c => c.item === row.item); if (i < 0) checks.push(row); else checks[i] = row; },
       async rpc(fn, a) {
         if (fn === 'kashta_admin_setup') return 'ok';
         if (a.p_pin !== 'demo') return 'no';
@@ -267,12 +328,13 @@
   async function load() {
     try {
       const d = await backend.load();
-      const mine = saving || queued ? answerOf(S.me) : null; // don't let a refresh undo a tap that is still saving
-      const seen = JSON.stringify([d.responses.map(r => [r.member_id, r.slots, r.is_out, r.food]).sort(), d.state]);
-      if (S.loaded && !mine && seen === lastSeen) { loadFailed = false; return; } // nothing new: leave the page alone
+      const keep = saving || queued ? answerOf(S.me) : null; // don't let a refresh undo a tap that is still saving
+      const seen = JSON.stringify([d.responses.map(r => Object.values(tidy(r))).sort(), d.state, d.checks.map(c => [c.item, c.done, c.by_member]).sort()]);
+      if (S.loaded && !keep && seen === lastSeen) { loadFailed = false; return; } // nothing new: leave the page alone
       lastSeen = seen;
-      S.responses = new Map(d.responses.map(r => [r.member_id, r]));
-      if (mine) S.responses.set(S.me, mine);
+      S.responses = new Map(d.responses.map(r => [r.member_id, tidy(r)]));
+      if (keep) S.responses.set(S.me, keep);
+      S.checks = new Map(d.checks.map(c => [c.item, c]));
       S.state = { costs: [], ...d.state };
       if (!Array.isArray(S.state.costs)) S.state.costs = [];
       S.loaded = true;
@@ -296,22 +358,25 @@
     try {
       do {
         queued = false;
-        const r = answerOf(S.me);
-        await backend.save({ member_id: S.me, slots: r.slots, is_out: r.is_out, food: r.food });
+        const r = mine();
+        await backend.save({
+          member_id: S.me, slots: r.slots, is_out: r.is_out, food: r.food_ranks[0] || null, food_ranks: r.food_ranks,
+          vote_cook: r.vote_cook, vote_runner: r.vote_runner, car_seats: r.car_seats, ride_with: r.ride_with, pledged: r.pledged
+        });
       } while (queued);
       toast(t('saved'));
     } catch (e) {
       console.error(e);
-      queued = false;
-      toast(t('err.save'), true);
-      saving = false;
+      const msg = String((e && e.message) || '');
+      queued = false; saving = false;
+      toast(t(/car full|not driving/.test(msg) ? 'err.full' : /seats taken/.test(msg) ? 'err.seats' : 'err.save'), true);
       return load();
     }
     saving = false;
   }
   function setMine(change) {
     if (!S.me) return askWho();
-    const cur = answerOf(S.me) || { member_id: S.me, slots: [], is_out: false, food: null };
+    const cur = mine();
     S.responses.set(S.me, { ...cur, ...change(cur) });
     renderLive();
     flush();
@@ -323,6 +388,13 @@
     void el.offsetWidth;
     el.classList.add('shake');
     toast(t('who.first'));
+  }
+  async function tick(id) {
+    if (!S.me) return askWho();
+    const cur = S.checks.get(id), done = !(cur && cur.done);
+    S.checks.set(id, { item: id, done, by_member: S.me });
+    renderLive();
+    try { await backend.tick({ item: id, done, by_member: S.me }); } catch (e) { console.error(e); toast(t('err.save'), true); load(); }
   }
 
   /* ---------- Render: things that only change with the language ---------- */
@@ -365,7 +437,8 @@
         <p class="rule-verdict">${r.kind === 'ban' ? cross : check}${esc(t('rules.' + r.kind))}</p>
       </div>`).join('');
     $('#rulesDots').innerHTML = K.rules.map(() => '<i></i>').join('');
-    updateRules();
+    $('#rulesChips').innerHTML = K.rules.map(r => `<span class="rchip is-${r.kind}">${esc(t(r.key))}</span>`).join('');
+    showRule(RU.i);
 
     $('#lastRail').innerHTML = K.gallery.map(src => `<figure class="photo"><img src="${src}" alt="" loading="lazy"></figure>`).join('');
 
@@ -375,18 +448,24 @@
 
   /* ---------- Render: everything that follows the answers ---------- */
   function renderLive() {
-    const by = tally(), plan = computePlan(by), fv = foodVotes(), win = foodWinner(fv);
-    renderHero(plan);
+    const by = tally(), plan = computePlan(by), score = foodScore(), win = foodWinner(score), roles = allRoles(), cars = carList();
+    renderHero();
     renderSpecs(plan);
     renderWho();
     renderSeg(by);
     renderDays(by, plan);
     renderOut();
     renderPlan(plan, win);
-    renderFoods(fv, win);
-    renderPack(plan, win);
+    renderFoods(score, win);
+    renderJobs(roles);
+    renderRides(cars, plan);
+    renderPledge();
+    renderPass(plan, roles, cars);
+    renderLineup(plan, roles, cars);
+    renderPack(plan, win, roles);
     renderCost(plan);
     renderWx(plan);
+    renderSound(plan);
     if ($('#adminSheet').open && S.pin) renderAdminAnswers();
   }
 
@@ -423,30 +502,30 @@
 
   function renderSeg(by) {
     $('#weekendSeg').innerHTML = [1, 2].map(w => {
-      const ds = K.days.filter(d => d.w === w);
+      const ds = K.days.filter(d => d.w === w), a = ds[0].date, b = ds[ds.length - 1].date;
       const people = new Set(SLOTS.filter(s => s.w === w).flatMap(s => by[s.id])).size;
       return `<button type="button" role="tab" aria-selected="${S.weekend === w}" data-act="weekend" data-w="${w}">
         <b>${esc(t('wk.' + w))}${people ? `<i class="seg-n" style="font-style:normal">${people}</i>` : ''}</b>
-        <span>${esc(ds[0].date.slice(0, 7) === ds[ds.length - 1].date.slice(0, 7) ? fmt(ds[0].date, { day: 'numeric' }) : dayMonth(ds[0].date))} ${esc(t('plan.to'))} ${esc(dayMonth(ds[ds.length - 1].date))}</span>
+        <span>${esc(a.slice(0, 7) === b.slice(0, 7) ? fmt(a, { day: 'numeric' }) : dayMonth(a))} ${esc(t('plan.to'))} ${esc(dayMonth(b))}</span>
       </button>`;
     }).join('');
   }
 
   function renderDays(by, plan) {
-    const mine = new Set((answerOf(S.me) || {}).slots || []);
+    const my = new Set(mine().slots);
     const inPlan = new Set(plan ? plan.slots.map(s => s.id) : []);
     $('#days').innerHTML = K.days.filter(d => d.w === S.weekend).map(d => `
       <div class="day">
         <div class="day-head"><span class="day-name">${esc(weekday(d.date))}</span><span class="day-date">${esc(dayMonth(d.date))}</span></div>
         ${d.parts.map(p => {
-          const s = SLOTS[SLOT_IX[`${d.id}-${p}`]], ids = by[s.id], temp = slotTemp(s);
+          const s = SLOTS[SLOT_IX[`${d.id}-${p}`]], ids = by[s.id], w = slotWx(s);
           const tag = inPlan.has(s.id) ? `<span class="tag ${plan.locked ? 'tag-quiet' : ''}">${esc(t(plan.locked ? 'slot.final' : 'slot.leading'))}</span>` : '';
-          return `<button type="button" class="slot" aria-pressed="${mine.has(s.id)}" data-act="slot" data-id="${s.id}">
+          return `<button type="button" class="slot" aria-pressed="${my.has(s.id)}" data-act="slot" data-id="${s.id}">
             <span class="slot-check">${check}</span>
             <span><span class="slot-name">${esc(t('part.' + p))}${tag}</span><span class="slot-time">${esc(t('time.' + p))}</span></span>
             <span class="slot-end">
-              ${temp != null ? `<span class="slot-temp">${K.parts[p].icon} ${temp}°</span>` : ''}
-              <span>${stack(ids)}${ids.length ? `<span class="slot-count">${ids.length}</span>` : ''}</span>
+              ${w ? `<span class="slot-temp">${K.parts[p].icon} ${w.temp}°</span><span class="slot-wind ${w.wind >= WINDY ? 'is-windy' : ''}">${windIc}${w.wind} ${esc(t('wx.kmh'))}</span>` : ''}
+              ${ids.length ? `<span>${stack(ids)}<span class="slot-count">${ids.length}</span></span>` : ''}
             </span>
           </button>`;
         }).join('')}
@@ -454,14 +533,14 @@
   }
 
   function renderOut() {
-    const out = !!(answerOf(S.me) || {}).is_out;
+    const out = mine().is_out;
     $('#outRow').innerHTML = `<button type="button" class="pill pill-ghost" aria-pressed="${out}" data-act="out">${esc(t('out.btn'))}</button>${out ? `<p>${esc(t('out.on'))}</p>` : ''}`;
   }
 
   function planWhen(plan) {
     const a = plan.first, b = plan.last;
     const date = `${weekday(a.day.date)} ${dayMonth(a.day.date)}`;
-    const time = a === b ? `${t('part.' + a.part)}, ${t('time.' + a.part)}` : `${t('part.' + a.part)} ${t('plan.to')} ${t('part.' + b.part)}`;
+    const time = a === b ? `${t('part.' + a.part)}${comma()}${t('time.' + a.part)}` : `${t('part.' + a.part)} ${t('plan.to')} ${t('part.' + b.part)}`;
     return { date, time };
   }
 
@@ -472,11 +551,11 @@
       return;
     }
     const when = planWhen(plan), d = daysUntil(plan.first.day.date);
-    const sitDown = plan.meals.filter(m => m !== 'snacks').length;
+    const sitDown = plan.meals.filter(m => m !== 'snacks');
     const going = new Set(plan.going);
-    const out = K.members.filter(m => (answerOf(m.id) || {}).is_out);
+    const out = K.members.filter(m => answerOf(m.id) && answerOf(m.id).is_out);
     const waiting = K.members.filter(m => !hasAnswered(m.id));
-    const other = K.members.filter(m => hasAnswered(m.id) && !going.has(m.id) && !(answerOf(m.id) || {}).is_out);
+    const other = K.members.filter(m => hasAnswered(m.id) && !going.has(m.id) && isIn(m.id));
     const person = (m, dim) => `<span class="person ${dim ? 'is-dim' : ''}">${avatar(m)}${esc(L(m.first))}</span>`;
     const row = (label, list, dim) => (list.length ? `<div class="people-row"><dt>${esc(label)}</dt><dd>${list.map(m => person(m, dim)).join('')}</dd></div>` : '');
     const food = win ? K.foods.find(f => f.id === win) : null;
@@ -486,7 +565,7 @@
       <p class="plan-time">${esc(when.time)}</p>
       <div class="plan-chips">
         <span class="plan-chip plan-chip-hot">${esc(t('kind.' + plan.kind))}</span>
-        <span class="plan-chip">${esc(sitDown === 1 ? t('plan.meals.one') : t('plan.meals', { n: sitDown }))}: ${esc(plan.meals.filter(m => m !== 'snacks').map(m => t('meal.' + m)).join(rtl() ? '، ' : ', '))}</span>
+        <span class="plan-chip">${esc(sitDown.length === 1 ? t('plan.meals.one') : t('plan.meals', { n: sitDown.length }))}: ${esc(sitDown.map(m => t('meal.' + m)).join(comma()))}</span>
         ${plan.meals.includes('snacks') ? `<span class="plan-chip">${esc(t('meal.snacks'))}</span>` : ''}
         ${food ? `<span class="plan-chip">${food.icon} ${esc(t('food.' + food.id))}</span>` : ''}
         <span class="plan-chip">${esc(t('plan.in', { n: plan.going.length }))}</span>
@@ -501,72 +580,188 @@
       </dl>`;
   }
 
-  function renderFoods(fv, win) {
-    const mine = (answerOf(S.me) || {}).food;
-    const max = Math.max(1, ...K.foods.map(f => fv[f.id].length));
+  function renderFoods(score, win) {
+    const ranks = mine().food_ranks;
+    const max = Math.max(1, ...K.foods.map(f => score[f.id].pts));
     const food = win ? K.foods.find(f => f.id === win) : null;
     $('#foods').innerHTML = K.foods.map(f => {
-      const ids = fv[f.id], top = win === f.id;
-      return `<button type="button" class="food ${top ? 'is-top' : ''}" aria-pressed="${mine === f.id}" data-act="food" data-id="${f.id}">
+      const s = score[f.id], top = win === f.id, rank = ranks.indexOf(f.id) + 1;
+      return `<button type="button" class="food ${top ? 'is-top' : ''}" aria-pressed="${rank > 0}" data-act="food" data-id="${f.id}">
+        ${rank ? `<span class="food-rank">${rank}</span>` : ''}
         <span class="food-icon" aria-hidden="true">${f.icon}</span>
         <span class="food-name">${esc(t('food.' + f.id))}
-          ${top && S.state.food_lock ? `<span class="tag tag-quiet">${esc(t('food.locked'))}</span>` : top ? `<span class="tag">${esc(t('slot.leading'))}</span>` : ''}
-          ${mine === f.id ? `<span class="tag tag-quiet">${esc(t('food.yours'))}</span>` : ''}</span>
+          ${top && S.state.food_lock ? `<span class="tag tag-quiet">${esc(t('food.locked'))}</span>` : top ? `<span class="tag">${esc(t('slot.leading'))}</span>` : ''}</span>
         <span class="food-desc">${esc(t('food.' + f.id + '.d'))}</span>
-        <span class="food-foot"><span class="food-bar"><i style="--pct:${Math.round(ids.length / max * 100)}%"></i></span>${stack(ids)}<span class="food-n">${ids.length}</span></span>
+        <span class="food-foot"><span class="food-bar"><i style="--pct:${Math.round(s.pts / max * 100)}%"></i></span>${stack(s.firsts)}<span class="food-n">${esc(t('food.pts', { n: s.pts }))}</span></span>
       </button>`;
     }).join('') + (food && food.places ? `<div class="places" style="grid-column:1/-1"><h3>${esc(t('food.places'))}</h3><ul>${food.places.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>` : '');
   }
 
-  // Quantities scale with headcount, how long we stay, and whether we light the grill.
-  function buildPack(n, slots, foodId) {
-    const up = Math.ceil, parts = slots.map(s => s.part), cnt = p => parts.filter(x => x === p).length;
+  function renderJobs(roles) {
+    const me = mine();
+    $('#jobsGrid').innerHTML = roles.map(({ role, info }) => {
+      const m = info.id ? MEMBER[info.id] : null;
+      const sub = info.fixed ? t('jobs.fixed') : info.locked ? t('jobs.locked') : m ? (info.votes === 1 ? t('jobs.votes.one') : t('jobs.votes', { n: info.votes })) : '';
+      const who = m
+        ? `<div class="job-who">${avatar(m)}<div><strong>${esc(L(m.name))}</strong><small>${esc(sub)}</small></div></div>`
+        : `<div class="job-who"><span class="av av-mono" aria-hidden="true">?</span><div><strong>${esc(t('jobs.none'))}</strong></div></div>`;
+      const vote = role.vote ? `<div class="job-vote"><p>${esc(t('jobs.vote'))}</p><div class="cands">${K.members.filter(c => !FIXED.has(c.id)).map(c =>
+        `<button type="button" class="cand" aria-pressed="${me[role.vote] === c.id}" data-act="vote" data-role="${role.vote}" data-id="${c.id}">${avatar(c)}${esc(L(c.first))}${info.counts[c.id] ? `<b>${info.counts[c.id]}</b>` : ''}</button>`).join('')}</div></div>` : '';
+      return `<article class="job">
+        <div class="job-top"><span class="job-icon" aria-hidden="true">${role.icon}</span><h3>${esc(t('role.' + role.id))}</h3><p class="job-desc">${esc(t('role.' + role.id + '.d'))}</p></div>
+        ${who}${vote}
+      </article>`;
+    }).join('');
+  }
+
+  const seatsLabel = n => (n <= 0 ? t('rides.full') : n === 1 ? t('rides.free.one') : t('rides.free', { n }));
+
+  function renderRides(cars, plan) {
+    const me = mine(), driving = !!me.car_seats;
+    const going = plan ? plan.going : K.members.filter(m => isIn(m.id) && hasAnswered(m.id)).map(m => m.id);
+    const need = going.filter(id => !rideOf(id, cars)).length;
+    const offered = cars.reduce((a, c) => a + c.seats, 0);
+    $('#ridesBox').innerHTML = `
+      <div class="rides-me">
+        <div class="choice">
+          <button type="button" aria-pressed="${driving}" data-act="drive">${esc(t('rides.drive'))}</button>
+          <button type="button" aria-pressed="${!driving && !!rideOf(S.me, cars)}" data-act="need">${esc(t('rides.need'))}</button>
+        </div>
+        ${driving ? `<div class="stepper"><span>${esc(t('rides.seats'))}</span><div>
+          <button type="button" class="round round-sm" data-act="seat" data-d="-1" aria-label="-"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+          <b>${me.car_seats}</b>
+          <button type="button" class="round round-sm" data-act="seat" data-d="1" aria-label="+"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+        </div></div>` : ''}
+      </div>
+      ${cars.length ? `<div class="cars">${cars.map(c => {
+        const d = MEMBER[c.id], free = c.seats - c.pax.length, isMine = c.id === S.me, on = c.pax.includes(S.me);
+        const btn = isMine ? `<span class="tag">${esc(t('rides.yours'))}</span>`
+          : on ? `<button type="button" class="pill pill-sm pill-ghost" data-act="leave">${esc(t('rides.leave'))}</button>`
+          : free > 0 ? `<button type="button" class="pill pill-sm" data-act="hop" data-id="${c.id}">${esc(t('rides.hop'))}</button>`
+          : `<span class="tag tag-quiet">${esc(t('rides.full'))}</span>`;
+        return `<article class="car ${isMine || on ? 'is-mine' : ''}">
+          <div class="car-top">${avatar(d)}<div class="grow"><strong>${esc(L(d.first))}</strong><small>${esc(seatsLabel(free))}</small></div>${btn}</div>
+          <div class="seats">${c.pax.map(id => `<span class="seat">${avatar(MEMBER[id])}</span>`).join('')}${'<span class="seat seat-free"></span>'.repeat(Math.max(0, free))}</div>
+        </article>`;
+      }).join('')}</div>` : `<p class="rides-sum">${esc(t('rides.none'))}</p>`}
+      ${cars.length ? `<p class="rides-sum">${esc(need ? t('rides.sum', { s: offered, n: need }) : t('rides.sumok', { s: offered }))}</p>` : ''}`;
+  }
+
+  function renderPledge() {
+    const me = S.me ? MEMBER[S.me] : null, signed = K.members.filter(m => isIn(m.id) && answerOf(m.id).pledged);
+    const done = !!me && mine().pledged;
+    $('#pledgeCard').innerHTML = `
+      ${done ? `<span class="stamp stamp-big">${esc(t('pass.signed'))}</span>` : ''}
+      <p class="pledge-text">${esc(me ? t('pledge.text', { name: L(me.first) }) : t('pledge.anon'))}</p>
+      <div class="pledge-actions">${done
+        ? `<span class="pledge-done">${check}${esc(t('pledge.done'))}</span><button type="button" class="btn-text" data-act="unpledge">${esc(t('pledge.undo'))}</button>`
+        : `<button type="button" class="pill" data-act="pledge">${esc(t('pledge.btn'))}</button>`}</div>
+      <div class="pledge-signed"><span>${esc(t('pledge.signed'))}</span>${signed.length ? stack(signed.map(m => m.id)) : `<span>${esc(t('pledge.nobody'))}</span>`}</div>
+      <p class="pledge-fine">${esc(t('pledge.fine'))}</p>`;
+  }
+
+  const costLines = () => (S.state.costs || []).filter(c => c && Number(c.amount) > 0);
+  const headcount = plan => (plan && plan.going.length) || K.members.filter(m => hasAnswered(m.id) && isIn(m.id)).length || K.members.length;
+  const share = plan => { const l = costLines(); return l.length ? l.reduce((a, c) => a + Number(c.amount), 0) / headcount(plan) : null; };
+  const jobsOf = (id, roles) => roles.filter(x => x.info.id === id).map(x => t('role.' + x.role.id));
+  function rideText(id, cars) {
+    const r = rideOf(id, cars);
+    if (!r) return null;
+    return r.driver ? { main: t('rides.driver'), sub: r.car.pax.length ? r.car.pax.map(p => L(MEMBER[p].first)).join(comma()) : seatsLabel(r.car.seats) } : { main: t('rides.with', { name: L(MEMBER[r.car.id].first) }), sub: '' };
+  }
+
+  function renderPass(plan, roles, cars) {
+    const el = $('#passCard');
+    if (!S.me) { el.innerHTML = `<div class="pass-empty">${esc(t('pass.anon'))}</div>`; return; }
+    const m = MEMBER[S.me], me = mine(), jobs = jobsOf(S.me, roles), ride = rideText(S.me, cars), sh = share(plan);
+    const when = plan ? planWhen(plan) : null;
+    const note = me.is_out ? t('pass.out') : plan && !plan.going.includes(S.me) ? t('pass.notin') : '';
+    el.innerHTML = `<article class="pass">
+      <div class="pass-top"><p class="pass-brand">Kashta Pro Max</p><span class="pass-state ${plan && plan.locked ? 'is-final' : ''}">${esc(t(plan && plan.locked ? 'pass.final' : 'pass.live'))}</span></div>
+      <div class="pass-head">${avatar(m)}<h3 class="pass-name">${esc(L(m.name))}</h3></div>
+      <dl class="pass-grid">
+        <div class="wide"><dt>${esc(t('pass.when'))}</dt><dd>${esc(when ? when.date : t('pass.tbd'))}<small>${esc(when ? when.time : '')}${note ? ` ${esc(note)}` : ''}</small></dd></div>
+        <div class="wide"><dt>${esc(t('pass.job'))}</dt><dd>${esc(jobs.length ? jobs.join(comma()) : t('pass.nojob'))}</dd></div>
+        <div><dt>${esc(t('pass.ride'))}</dt><dd>${esc(ride ? ride.main : t('pass.noride'))}<small>${esc(ride ? ride.sub : '')}</small></dd></div>
+        <div><dt>${esc(t('pass.share'))}</dt><dd dir="ltr" style="text-align:start">${sh == null ? esc(t('cost.pending')) : 'KD ' + kd(sh)}</dd></div>
+        <div><dt>${esc(t('pass.pledge'))}</dt><dd>${esc(t(me.pledged ? 'pass.signed' : 'pass.unsigned'))}</dd></div>
+      </dl>
+      <div class="pass-tear" aria-hidden="true"></div>
+      <div class="pass-foot"><span class="pass-code" aria-hidden="true"></span><span>KPM-${esc(m.id.toUpperCase())}</span></div>
+    </article>`;
+  }
+
+  function renderLineup(plan, roles, cars) {
+    const going = new Set(plan ? plan.going : []);
+    $('#lineup').innerHTML = K.members.map(m => {
+      const r = answerOf(m.id), jobs = jobsOf(m.id, roles), ride = rideText(m.id, cars);
+      const st = !hasAnswered(m.id) ? ['wait', ''] : r.is_out ? ['out', 'is-no'] : going.has(m.id) ? ['in', 'is-ok'] : null;
+      return `<div class="line">${avatar(m)}
+        <span class="line-name">${esc(L(m.name))}${st ? `<span class="chip-s ${st[1]}">${esc(t('st.' + st[0]))}</span>` : ''}</span>
+        <span class="line-tags">
+          ${jobs.map(j => `<span class="chip-s is-hot">${esc(j)}</span>`).join('')}
+          ${ride ? `<span class="chip-s">${esc(ride.main)}</span>` : ''}
+          ${r && r.pledged && !r.is_out ? `<span class="chip-s is-ok">${esc(t('pass.signed'))}</span>` : ''}
+        </span></div>`;
+    }).join('');
+  }
+
+  // The checklist: fixed gear plus a buy list whose quantities follow headcount, length of stay and the food vote.
+  function buildLists(plan, win, roles) {
+    const up = Math.ceil, n = plan && plan.going.length ? plan.going.length : K.members.length;
+    const slots = plan ? plan.slots : [SLOTS[SLOT_IX['w1-fri-eve']]];
+    const parts = slots.map(s => s.part), cnt = p => parts.filter(x => x === p).length;
     const awake = parts.reduce((a, p) => a + K.parts[p].awake, 0);
     const meals = mealsFor(slots), sitDown = meals.filter(m => m !== 'snacks').length;
     const night = cnt('night') > 0, dark = night || cnt('eve') > 0;
-    const food = K.foods.find(f => f.id === foodId);
-    const groups = [];
-    groups.push(['g.drinks', [
-      ['i.water', up(n * Math.max(2, awake / 2.5) / 24)],
-      ['i.soda', up(n * Math.max(1, sitDown) * 1.5 / 6) * 6],
-      ['i.ice', up(n / 5) * up(slots.length / 2)],
-      ['i.karak', up(n / 6) * (dark ? 2 : 1)]
-    ]]);
-    const fire = [['i.wood', Math.max(1, cnt('eve') * 3 + cnt('night') * 4 + cnt('am'))]];
-    if (food && food.grill) fire.push(['i.coal', up(n / 6) + 1]);
-    fire.push(['i.lighter', 2]);
-    groups.push(['g.fire', fire]);
+    const food = K.foods.find(f => f.id === win);
+    const q = {
+      coal: food && food.grill ? up(n / 6) + 1 : 1,
+      wood: Math.max(2, cnt('eve') * 2 + cnt('night') * 3 + cnt('am')),
+      water: up(n * Math.max(2, awake / 2.5) / 24),
+      soda: up(n * Math.max(1, sitDown) * 1.5 / 6) * 6,
+      ice: up(n / 5) * up(slots.length / 2),
+      cups: up(n * (sitDown + 2) / 25),
+      plates: up(n * (sitDown + 1) / 25)
+    };
+    const name = id => (id && MEMBER[id] ? L(MEMBER[id].first) : '');
+    const holder = id => { const x = roles.find(r => r.role.id === id); return x && x.info.id; };
+    const dyn = (prefix, list) => list.map(([k, qty]) => ({ id: prefix + '-' + k.slice(2), name: t(k), qty }));
+    const gear = K.gear.map(g => ({ title: t(g.id), who: name(g.by), items: g.items.map(i => ({ id: i.id, name: L(i), sub: i.sub ? L(i.sub) : '', who: i.who || '' })) }));
+    const buy = [{ title: t('g.buy'), who: name(holder('runner')), items: K.buy.map(i => ({ id: i.id, name: L(i), qty: i.q ? q[i.q] : null })) }];
     const main = {
       burgers: [['i.patties', n * 2], ['i.buns', n * 2], ['i.slices', n * 2], ['i.veg', up(n / 6)], ['i.sauces', 3]],
       mashawi: [['i.kebab', n * 3], ['i.tikka', n * 3], ['i.sausage', n], ['i.khubz', up(n / 3)], ['i.hummus', up(n / 4)]],
       machboos: [['i.trays', up(n / 5)], ['i.daqoos', up(n / 5)], ['i.laban', n]],
       takeout: [['i.meals', n], ['i.sides', up(n / 2)]]
-    }[foodId];
-    if (main) groups.push(['g.main', main, food]);
+    }[win];
+    if (main) buy.push({ title: `${t('g.main')}: ${t('food.' + win)}`, who: name(holder('cook')), items: dyn('m', main) });
     const snacks = [['i.chips', up(n * slots.length * 0.5)], ['i.seeds', up(n / 4)], ['i.choc', up(n / 3)]];
     if (dark) snacks.push(['i.marsh', up(n / 5)]);
-    groups.push(['g.snacks', snacks]);
-    if (meals.includes('breakfast')) groups.push(['g.breakfast', [['i.eggs', n * 3], ['i.bread', up(n / 4)], ['i.cheese', up(n / 5)], ['i.milk', up(n / 6)]]]);
-    if (night) groups.push(['g.night', [['i.blankets', n], ['i.sleep', n]]]);
-    const basics = [['i.plates', up(n * (sitDown + 1) / 25)], ['i.tissue', night ? 3 : 2], ['i.trash', night ? 2 : 1]];
-    if (dark) basics.push(['i.lights', 3]);
-    basics.push(['i.speaker', 1], ['i.chairs', n]);
-    groups.push(['g.basics', basics]);
-    return groups;
+    buy.push({ title: t('g.snacks'), who: '', items: dyn('s', snacks) });
+    if (meals.includes('breakfast')) buy.push({ title: t('g.breakfast'), who: '', items: dyn('b', [['i.eggs', n * 3], ['i.bread', up(n / 4)], ['i.cheese', up(n / 5)], ['i.milk', up(n / 6)]]) });
+    if (night) buy.push({ title: t('g.night'), who: '', items: dyn('n', [['i.blankets', n], ['i.sleep', n]]) });
+    return { gear, buy };
   }
 
-  function renderPack(plan, win) {
-    const n = plan && plan.going.length ? plan.going.length : K.members.length;
-    const slots = plan ? plan.slots : [SLOTS[SLOT_IX['w1-fri-eve']]];
-    $('#packFor').textContent = plan ? t('pack.for', { n, kind: t('kind.' + plan.kind) }) : t('pack.for.none', { n });
-    $('#packList').innerHTML = buildPack(n, slots, win).map(([title, items, food]) => `
-      <div class="pack-group"><h3>${esc(t(title))}${food ? `: ${esc(t('food.' + food.id))}` : ''}</h3>
-        <ul>${items.map(([k, q]) => `<li><span>${esc(t(k))}</span><span class="pack-q">× ${q}</span></li>`).join('')}</ul>
+  function renderPack(plan, win, roles) {
+    const lists = buildLists(plan, win, roles), all = [...lists.gear, ...lists.buy].flatMap(g => g.items);
+    const isDone = id => { const c = S.checks.get(id); return !!(c && c.done); };
+    $('#packTop').innerHTML = `
+      <div class="pack-tabs" role="tablist">${['gear', 'buy'].map(k => `<button type="button" role="tab" aria-selected="${S.packTab === k}" data-act="packtab" data-id="${k}">${esc(t('pack.' + k))}</button>`).join('')}</div>
+      <span class="pack-prog">${esc(t('pack.done', { a: all.filter(i => isDone(i.id)).length, n: all.length }))}</span>`;
+    $('#packList').innerHTML = lists[S.packTab].map(g => `
+      <div class="pack-group"><h3>${esc(g.title)}${g.who ? `<small>${esc(t('pack.by', { name: g.who }))}</small>` : ''}</h3>
+        ${g.items.map(i => {
+          const c = S.checks.get(i.id), done = !!(c && c.done), by = done && c.by_member && MEMBER[c.by_member];
+          return `<button type="button" class="tick" aria-pressed="${done}" data-act="tick" data-id="${i.id}">
+            <span class="tick-box">${check}</span>
+            <span class="tick-name">${esc(i.name)}${i.who ? ` <span class="chip-s">${esc(i.who)}</span>` : ''}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</span>
+            <span class="tick-end">${i.qty != null ? `<span class="pack-q">× ${i.qty}</span>` : ''}${by ? avatar(by) : ''}</span>
+          </button>`;
+        }).join('')}
       </div>`).join('');
   }
-
-  const costLines = () => (S.state.costs || []).filter(c => c && Number(c.amount) > 0);
-  const headcount = plan => (plan && plan.going.length) || K.members.filter(m => hasAnswered(m.id) && !answerOf(m.id).is_out).length || K.members.length;
 
   function renderCost(plan) {
     const lines = costLines(), el = $('#costCard');
@@ -580,7 +775,7 @@
       <p class="cost-per">${esc(t('cost.per'))}</p>
       <ul class="cost-lines">
         ${lines.map(c => `<li><span>${esc(c.label)}</span><b>${kd(Number(c.amount))}</b></li>`).join('')}
-        <li class="is-total"><span>${esc(t('cost.total'))}, ${esc(t('cost.split', { n }))}</span><b>${kd(total)}</b></li>
+        <li class="is-total"><span>${esc(t('cost.total'))}${comma()}${esc(t('cost.split', { n }))}</span><b>${kd(total)}</b></li>
       </ul>`;
   }
 
@@ -595,8 +790,19 @@
     const wind = Math.max(...cells.map(c => (c.w ? c.w.wind : 0)));
     const coldest = Math.min(...cells.map(c => (c.w ? c.w.min : 99)));
     el.innerHTML = `<h3>${esc(t('wx.for', { day: label }))}</h3>
-      <div class="wx-grid">${cells.map(c => `<div class="wx-cell"><span>${esc(t('wx.' + c.k))}</span><i>${c.w ? c.w.icon : ''}</i><b>${c.w ? (c.k === 'night' ? c.w.min : c.k === 'pm' ? c.w.max : c.w.avg) + '°' : ''}</b></div>`).join('')}</div>
+      <div class="wx-grid">${cells.map(c => `<div class="wx-cell ${c.w && c.w.wind >= WINDY ? 'is-windy' : ''}"><span>${esc(t('wx.' + c.k))}</span><i>${c.w ? c.w.icon : ''}</i><b>${c.w ? (c.k === 'night' ? c.w.min : c.k === 'pm' ? c.w.max : c.w.avg) + '°' : ''}</b>${c.w ? `<em>${windIc}${c.w.wind} ${esc(t('wx.kmh'))}</em>` : ''}</div>`).join('')}</div>
       <p class="wx-note">${coldest < 13 ? `<strong>${esc(t('wx.cold'))}</strong> ` : ''}${esc(t('wx.wind', { n: wind }))}. ${daysUntil(day) > 6 ? esc(t('wx.early')) : ''}</p>`;
+  }
+
+  function renderSound(plan) {
+    const on = new Set(plan ? plan.slots.map(s => (s.part === 'night' ? 'eve' : s.part)) : []);
+    $('#soundGrid').innerHTML = K.soundtrack.map(s => `
+      <article class="track ${on.has(s.part) ? 'is-on' : ''}">
+        <p class="track-part">${K.parts[s.part].icon} ${esc(t('wx.' + s.part))}${on.has(s.part) ? `<span class="tag">${esc(t('sound.now'))}</span>` : ''}</p>
+        ${s.artists.map(a => `<a href="https://www.youtube.com/results?search_query=${encodeURIComponent(a.ar)}" target="_blank" rel="noopener">${esc(L(a))}</a>`).join('')}
+        ${s.plus ? `<p class="track-plus">${esc(t('sound.plus'))}</p>` : ''}
+        <p class="track-desc">${esc(t('sound.' + s.part + '.d'))}</p>
+      </article>`).join('');
   }
 
   /* ---------- Taps ---------- */
@@ -607,9 +813,24 @@
     if (act === 'who') { S.me = id; store.set('kpm-me', id); backend.iAm(); renderLive(); }
     if (act === 'unwho') { S.me = null; store.del('kpm-me'); backend.iAm(); renderLive(); }
     if (act === 'weekend') { S.weekend = Number(b.dataset.w); S.weekendPicked = true; renderLive(); }
+    if (act === 'packtab') { S.packTab = id; renderLive(); }
     if (act === 'slot') setMine(r => { const s = new Set(r.slots); s.has(id) ? s.delete(id) : s.add(id); return { slots: [...s], is_out: false }; });
-    if (act === 'out') setMine(r => (r.is_out ? { is_out: false } : { is_out: true, slots: [] }));
-    if (act === 'food') setMine(r => ({ food: r.food === id ? null : id }));
+    if (act === 'out') setMine(r => (r.is_out ? { is_out: false } : { is_out: true, slots: [], car_seats: null, ride_with: null }));
+    if (act === 'food') {
+      const ranks = [...mine().food_ranks], i = ranks.indexOf(id);
+      if (S.me && i < 0 && ranks.length >= 3) return toast(t('food.max'));
+      if (i >= 0) ranks.splice(i, 1); else ranks.push(id);
+      setMine(() => ({ food_ranks: ranks }));
+    }
+    if (act === 'vote') setMine(r => ({ [b.dataset.role]: r[b.dataset.role] === id ? null : id }));
+    if (act === 'drive') setMine(r => (r.car_seats ? { car_seats: null } : { car_seats: 3, ride_with: null, is_out: false }));
+    if (act === 'need') { if (mine().car_seats) setMine(() => ({ car_seats: null })); else if (!S.me) askWho(); }
+    if (act === 'seat') setMine(r => ({ car_seats: Math.min(7, Math.max(2, (r.car_seats || 3) + Number(b.dataset.d))) }));
+    if (act === 'hop') setMine(() => ({ ride_with: id, car_seats: null, is_out: false }));
+    if (act === 'leave') setMine(() => ({ ride_with: null }));
+    if (act === 'pledge') setMine(() => ({ pledged: true, is_out: false }));
+    if (act === 'unpledge') setMine(() => ({ pledged: false }));
+    if (act === 'tick') tick(id);
   });
 
   $$('.lang button').forEach(b => b.addEventListener('click', () => { S.lang = b.dataset.lang; store.set('kpm-lang', S.lang); renderStatic(); }));
@@ -624,27 +845,41 @@
 
   addEventListener('scroll', () => $('#nav').classList.toggle('is-scrolled', scrollY > 8), { passive: true });
 
-  /* ---------- Rules: one line at a time, driven by scroll ---------- */
-  function updateRules() {
-    const sec = $('#rules'), track = $('#rulesTrack');
-    if (sec.classList.contains('is-static')) return;
-    const r = track.getBoundingClientRect(), total = r.height - innerHeight;
-    if (total <= 0) return;
-    const n = K.rules.length, x = Math.min(n - 1e-6, Math.max(0, -r.top / total) * n), i = Math.floor(x), q = x - i;
-    $$('.rule', sec).forEach((el, k) => {
-      el.classList.toggle('is-on', k === i);
-      el.classList.toggle('is-past', k < i);
-      el.classList.toggle('is-judged', k < i || (k === i && q > 0.4));
-      el.style.setProperty('--strike', (k < i ? 100 : k === i ? Math.min(100, Math.max(0, (q - 0.14) / 0.26 * 100)) : 0) + '%');
-    });
-    $$('#rulesDots i').forEach((d, k) => d.classList.toggle('is-on', k === i));
-    $('.rules-stage').style.setProperty('--glow', K.rules[i].kind === 'ban' ? 'rgba(255,69,58,.14)' : 'rgba(48,209,88,.13)');
+  /* ---------- Jump bar: highlight the section you're in ---------- */
+  function initJump() {
+    const links = $$('#jump a'), row = $('.jump-row');
+    const io = new IntersectionObserver(entries => entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      links.forEach(a => {
+        const on = a.getAttribute('href') === '#' + en.target.id;
+        a.classList.toggle('is-on', on);
+        if (on) row.scrollLeft = a.offsetLeft - (row.clientWidth - a.offsetWidth) / 2;
+      });
+    }), { rootMargin: '-40% 0px -55% 0px' });
+    links.forEach(a => { const s = $(a.getAttribute('href')); if (s) io.observe(s); });
+  }
+
+  /* ---------- Rules: one line at a time. Plays by itself while on screen; swipe or use the arrows ---------- */
+  const RU = { i: 0, timer: 0, seen: false };
+  function showRule(i, byHand) {
+    const n = K.rules.length;
+    RU.i = ((i % n) + n) % n;
+    $$('#rulesWords .rule').forEach((el, k) => { el.classList.toggle('is-on', k === RU.i); el.classList.toggle('is-past', k < RU.i); });
+    $$('#rulesDots i').forEach((d, k) => d.classList.toggle('is-on', k === RU.i));
+    $('#rulesStage').style.setProperty('--glow', K.rules[RU.i].kind === 'ban' ? 'rgba(255,69,58,.16)' : 'rgba(48,209,88,.15)');
+    clearTimeout(RU.timer);
+    if (RU.seen && !reduceMotion) RU.timer = setTimeout(() => showRule(RU.i + 1), byHand ? 4500 : 2600);
   }
   function initRules() {
-    if (reduceMotion || !CSS.supports('position', 'sticky')) { $('#rules').classList.add('is-static'); return; }
-    let ticking = false;
-    addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; updateRules(); }); } }, { passive: true });
-    addEventListener('resize', updateRules);
+    const stage = $('#rulesStage'), step = d => showRule(RU.i + d, true), fwd = () => (rtl() ? -1 : 1);
+    new IntersectionObserver(([en]) => { RU.seen = en.isIntersecting; clearTimeout(RU.timer); if (RU.seen) showRule(RU.i); }, { threshold: 0.45 }).observe(stage);
+    $('#rulePrev').addEventListener('click', () => step(-1));
+    $('#ruleNext').addEventListener('click', () => step(1));
+    let x0 = null;
+    stage.addEventListener('pointerdown', e => { x0 = e.target.closest('.rnav') ? null : e.clientX; });
+    stage.addEventListener('pointercancel', () => { x0 = null; });
+    stage.addEventListener('pointerup', e => { if (x0 == null) return; const dx = e.clientX - x0; x0 = null; if (Math.abs(dx) > 36) step((dx < 0 ? 1 : -1) * fwd()); });
+    stage.addEventListener('keydown', e => { if (e.key === 'ArrowRight') step(fwd()); if (e.key === 'ArrowLeft') step(-fwd()); });
   }
 
   /* ---------- Dress-code drawings ---------- */
@@ -877,6 +1112,7 @@
       const st = S.state;
       S.draft = {
         lock_start: st.lock_start || '', lock_end: st.lock_end || '', food_lock: st.food_lock || '', note: st.note || '',
+        cook_lock: st.cook_lock || '', runner_lock: st.runner_lock || '',
         costs: (st.costs && st.costs.length ? st.costs : [t('g.main'), t('g.drinks'), t('g.fire'), t('g.snacks')].map(label => ({ label, amount: '' }))).map(c => ({ ...c }))
       };
     }
@@ -892,6 +1128,8 @@
         </div></div>
       <div class="a-block"><h4>${esc(t('admin.food'))}</h4>
         <select id="aFood"><option value="">${esc(t('admin.auto'))}</option>${K.foods.map(f => `<option value="${f.id}" ${d.food_lock === f.id ? 'selected' : ''}>${f.icon} ${esc(t('food.' + f.id))}</option>`).join('')}</select></div>
+      <div class="a-block"><h4>${esc(t('admin.jobs'))}</h4><div class="a-two">${K.roles.filter(r => r.lock).map(r => `
+        <label class="field"><span>${esc(t('role.' + r.id))}</span><select data-lock="${r.lock}"><option value="">${esc(t('admin.auto'))}</option>${K.members.filter(m => !FIXED.has(m.id)).map(m => `<option value="${m.id}" ${d[r.lock] === m.id ? 'selected' : ''}>${esc(L(m.name))}</option>`).join('')}</select></label>`).join('')}</div></div>
       <div class="a-block"><h4>${esc(t('admin.costs'))}</h4><div id="aCosts"></div>
         <button type="button" class="btn-text" data-a="addcost">${esc(t('admin.addLine'))}</button>
         <p class="a-sum"><span id="aSumL"></span><b id="aSum"></b></p></div>
@@ -904,15 +1142,16 @@
     $('#aFrom').addEventListener('change', e => { d.lock_start = e.target.value; if (!d.lock_start) d.lock_end = ''; else if (!d.lock_end || SLOT_IX[d.lock_end] < SLOT_IX[d.lock_start]) d.lock_end = d.lock_start; renderAdmin(); });
     $('#aTo').addEventListener('change', e => { d.lock_end = e.target.value; });
     $('#aFood').addEventListener('change', e => { d.food_lock = e.target.value; });
+    $$('[data-lock]', body).forEach(s => s.addEventListener('change', e => { d[s.dataset.lock] = e.target.value; }));
     $('#aNote').addEventListener('input', e => { d.note = e.target.value; });
   }
 
   function renderAdminAnswers() {
     const el = $('#aAnswers'); if (!el) return;
     el.innerHTML = K.members.map(m => {
-      const r = answerOf(m.id), n = r ? (r.slots || []).length : 0;
+      const r = answerOf(m.id), n = r ? r.slots.length : 0;
       const st = !hasAnswered(m.id) ? 'wait' : r.is_out ? 'out' : 'in';
-      const food = r && r.food ? K.foods.find(f => f.id === r.food) : null;
+      const food = r && r.food_ranks[0] ? K.foods.find(f => f.id === r.food_ranks[0]) : null;
       return `<div class="a-row">${avatar(m)}<div class="grow">${esc(L(m.name))}<small>${n ? n + ' ✓' : ''} ${food ? food.icon : ''}</small></div>
         <span class="st st-${st}">${esc(t('st.' + st))}</span>
         ${r ? `<button type="button" class="btn-text" data-a="clear" data-id="${m.id}">${esc(t('admin.clear'))}</button>` : ''}</div>`;
@@ -943,11 +1182,15 @@
     if (a === 'clear' || a === 'clearall') {
       const id = a === 'clear' ? b.dataset.id : '*';
       if (!confirm(a === 'clear' ? t('admin.clearAsk', { name: L(MEMBER[id].first) }) : t('admin.clearAllAsk'))) return;
-      await adminCall('kashta_admin_clear', { p_member: id });
+      const ok = await adminCall('kashta_admin_clear', { p_member: id });
+      if (ok && id === '*') { // the checklist ticks go too
+        await Promise.all([...S.checks.values()].filter(c => c.done).map(c => backend.tick({ item: c.item, done: false, by_member: null }).catch(() => {})));
+        load();
+      }
     }
     if (a === 'save') {
       const costs = d.costs.map(c => ({ label: String(c.label || '').trim().slice(0, 40), amount: Math.round((parseFloat(c.amount) || 0) * 1000) / 1000 })).filter(c => c.label && c.amount > 0);
-      const ok = await adminCall('kashta_admin_save', { p_patch: { lock_start: d.lock_start || null, lock_end: d.lock_start ? (d.lock_end || d.lock_start) : null, food_lock: d.food_lock || null, costs, note: d.note.trim() } });
+      const ok = await adminCall('kashta_admin_save', { p_patch: { lock_start: d.lock_start || null, lock_end: d.lock_start ? (d.lock_end || d.lock_start) : null, food_lock: d.food_lock || null, cook_lock: d.cook_lock || null, runner_lock: d.runner_lock || null, costs, note: d.note.trim() } });
       if (ok) toast(t('admin.saved'));
     }
     if (a === 'share') window.open('https://wa.me/?text=' + encodeURIComponent(summary()), '_blank', 'noopener');
@@ -961,20 +1204,29 @@
   }
 
   function summary() {
-    const plan = computePlan(), win = foodWinner(), sep = rtl() ? '، ' : ', ';
-    const names = list => list.map(m => L(m.first)).join(sep);
+    const plan = computePlan(), win = foodWinner(), roles = allRoles(), cars = carList();
+    const names = list => list.map(m => L(m.first)).join(comma());
     const waiting = K.members.filter(m => !hasAnswered(m.id));
     const lines = ['🏕 *Kashta Pro Max*', ''];
     if (plan) {
       const w = planWhen(plan);
-      lines.push(`📅 ${t('wa.when')}: ${w.date}${sep}${w.time} (${t('kind.' + plan.kind)})`);
+      lines.push(`📅 ${t('wa.when')}: ${w.date}${comma()}${w.time} (${t('kind.' + plan.kind)})`);
       lines.push(`✅ ${t('wa.in')} (${plan.going.length}): ${names(plan.going.map(id => MEMBER[id]))}`);
     } else lines.push(`📅 ${t('wa.when')}: ${t('wa.tbd')}`);
     if (waiting.length) lines.push(`⏳ ${t('wa.wait')}: ${names(waiting)}`);
     const food = K.foods.find(f => f.id === win);
     lines.push(`${food ? food.icon : '🍽'} ${t('wa.food')}: ${food ? t('food.' + food.id) : t('wa.tbd')}`);
-    const costs = costLines();
-    if (costs.length) lines.push(`💰 ${t('wa.cost')}: KD ${kd(costs.reduce((a, c) => a + Number(c.amount), 0) / headcount(plan))} ${t('cost.per')}`);
+    lines.push('', `🧰 ${t('wa.jobs')}`);
+    roles.forEach(({ role, info }) => lines.push(`${role.icon} ${t('role.' + role.id)}: ${info.id ? L(MEMBER[info.id].first) : t('wa.tbd')}`));
+    if (cars.length) {
+      lines.push('', `🚙 ${t('wa.cars')}`);
+      cars.forEach(c => lines.push(`${L(MEMBER[c.id].first)}: ${c.pax.length ? names(c.pax.map(p => MEMBER[p])) : seatsLabel(c.seats)}`));
+      const stuck = (plan ? plan.going : []).filter(id => !rideOf(id, cars));
+      if (stuck.length) lines.push(`${t('wa.noride')}: ${names(stuck.map(id => MEMBER[id]))}`);
+    }
+    lines.push('');
+    const sh = share(plan);
+    if (sh != null) lines.push(`💰 ${t('wa.cost')}: KD ${kd(sh)} ${t('cost.per')}`);
     if (S.state.note) lines.push(`📝 ${S.state.note}`);
     lines.push(`📍 ${t('wa.where')}: ${C.PLACE.maps}`, '', `👉 ${t('wa.link')}: ${C.SITE_URL}`);
     return lines.join('\n');
@@ -983,6 +1235,7 @@
   /* ---------- Go ---------- */
   renderStatic();
   initRules();
+  initJump();
   initSky();
   requestAnimationFrame(() => document.body.classList.add('is-ready'));
   load();
