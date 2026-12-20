@@ -1,0 +1,157 @@
+-- Reference copy of the migration applied to the watchlog Supabase project on 2026-12-20.
+-- Nothing secret here: the organizer PIN is stored only as a bcrypt hash, set from the page.
+
+-- Kashta Pro Max: RSVP and plan state for a no-sign-in invite page.
+-- Sits beside watchlog and shares nothing with it.
+
+create schema if not exists kashta_internal;
+revoke all on schema kashta_internal from public, anon, authenticated;
+
+-- One row per member: which slots they can make, and their food vote.
+create table public.kashta_responses (
+  member_id  text primary key check (member_id ~ '^[a-z][a-z0-9-]{1,30}$'),
+  slots      text[] not null default '{}'
+             check (slots <@ array[
+               'w1-thu-eve','w1-thu-night','w1-fri-am','w1-fri-pm','w1-fri-eve','w1-fri-night','w1-sat-am','w1-sat-pm','w1-sat-eve',
+               'w2-thu-eve','w2-thu-night','w2-fri-am','w2-fri-pm','w2-fri-eve','w2-fri-night','w2-sat-am','w2-sat-pm','w2-sat-eve'
+             ]::text[] and cardinality(slots) <= 18),
+  is_out     boolean not null default false,
+  food       text check (food is null or food in ('burgers','mashawi','machboos','takeout')),
+  updated_at timestamptz not null default now()
+);
+
+-- Single row: what the organizer has locked in.
+create table public.kashta_state (
+  id         int primary key default 1 check (id = 1),
+  lock_start text,
+  lock_end   text,
+  food_lock  text check (food_lock is null or food_lock in ('burgers','mashawi','machboos','takeout')),
+  costs      jsonb not null default '[]'::jsonb,
+  note       text check (note is null or length(note) <= 280),
+  updated_at timestamptz not null default now()
+);
+insert into public.kashta_state default values;
+
+-- Organizer PIN (hashed) and failed-attempt log. Not reachable through the API.
+create table kashta_internal.secrets (
+  id         int primary key default 1 check (id = 1),
+  pin_hash   text,
+  setup_hash text
+);
+insert into kashta_internal.secrets default values;
+create table kashta_internal.attempts (at timestamptz not null default now());
+alter table kashta_internal.secrets  enable row level security;
+alter table kashta_internal.attempts enable row level security;
+
+alter table public.kashta_responses enable row level security;
+alter table public.kashta_state     enable row level security;
+
+revoke all on public.kashta_responses, public.kashta_state from anon, authenticated;
+grant select, insert, update on public.kashta_responses to anon, authenticated;
+grant select on public.kashta_state to anon, authenticated;
+
+-- Honor system by design: anyone with the link can read and set answers. Nobody can delete.
+create policy kashta_responses_read   on public.kashta_responses for select to anon, authenticated using (true);
+create policy kashta_responses_insert on public.kashta_responses for insert to anon, authenticated with check (true);
+create policy kashta_responses_update on public.kashta_responses for update to anon, authenticated using (true) with check (true);
+create policy kashta_state_read       on public.kashta_state     for select to anon, authenticated using (true);
+
+-- Keep the table small and stamp changes.
+create function kashta_internal.responses_guard() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' and (select count(*) from public.kashta_responses) >= 40 then
+    raise exception 'kashta is full';
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+create trigger kashta_responses_guard before insert or update on public.kashta_responses
+  for each row execute function kashta_internal.responses_guard();
+
+-- PIN check with a simple lockout: 8 wrong tries in 10 minutes blocks everyone for the rest of the window.
+create function kashta_internal.verify(p_pin text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare h text; fails int;
+begin
+  select count(*) into fails from kashta_internal.attempts where at > now() - interval '10 minutes';
+  if fails >= 8 then return 'locked'; end if;
+  select pin_hash into h from kashta_internal.secrets where id = 1;
+  if h is null then return 'unset'; end if;
+  if p_pin is not null and length(p_pin) <= 64 and extensions.crypt(p_pin, h) = h then return 'ok'; end if;
+  insert into kashta_internal.attempts default values;
+  return 'no';
+end $$;
+
+create function public.kashta_admin_check(p_pin text) returns text
+language sql security definer set search_path = '' as $$
+  select kashta_internal.verify(p_pin);
+$$;
+
+-- First-time PIN setup with a one-time token.
+create function public.kashta_admin_setup(p_token text, p_pin text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s text; fails int;
+begin
+  select count(*) into fails from kashta_internal.attempts where at > now() - interval '10 minutes';
+  if fails >= 8 then return 'locked'; end if;
+  if p_pin is null or p_pin !~ '^[0-9]{4,8}$' then return 'bad_pin'; end if;
+  select setup_hash into s from kashta_internal.secrets where id = 1;
+  if s is null or p_token is null or length(p_token) > 128 or extensions.crypt(p_token, s) <> s then
+    insert into kashta_internal.attempts default values;
+    return 'no';
+  end if;
+  update kashta_internal.secrets
+     set pin_hash = extensions.crypt(p_pin, extensions.gen_salt('bf', 10)), setup_hash = null
+   where id = 1;
+  return 'ok';
+end $$;
+
+create function public.kashta_admin_save(p_pin text, p_patch jsonb) returns text
+language plpgsql security definer set search_path = '' as $$
+declare v text; allowed text[] := array[
+  'w1-thu-eve','w1-thu-night','w1-fri-am','w1-fri-pm','w1-fri-eve','w1-fri-night','w1-sat-am','w1-sat-pm','w1-sat-eve',
+  'w2-thu-eve','w2-thu-night','w2-fri-am','w2-fri-pm','w2-fri-eve','w2-fri-night','w2-sat-am','w2-sat-pm','w2-sat-eve'];
+begin
+  v := kashta_internal.verify(p_pin);
+  if v <> 'ok' then return v; end if;
+  if p_patch is null or jsonb_typeof(p_patch) <> 'object' or octet_length(p_patch::text) > 6000 then return 'bad_input'; end if;
+  if p_patch ? 'lock_start' and p_patch->>'lock_start' is not null and not (p_patch->>'lock_start' = any(allowed)) then return 'bad_input'; end if;
+  if p_patch ? 'lock_end'   and p_patch->>'lock_end'   is not null and not (p_patch->>'lock_end'   = any(allowed)) then return 'bad_input'; end if;
+  if p_patch ? 'costs' and (jsonb_typeof(p_patch->'costs') <> 'array' or jsonb_array_length(p_patch->'costs') > 20) then return 'bad_input'; end if;
+  if p_patch ? 'food_lock' and p_patch->>'food_lock' is not null
+     and p_patch->>'food_lock' not in ('burgers','mashawi','machboos','takeout') then return 'bad_input'; end if;
+  if p_patch ? 'note' and length(coalesce(p_patch->>'note','')) > 280 then return 'bad_input'; end if;
+  update public.kashta_state set
+    lock_start = case when p_patch ? 'lock_start' then p_patch->>'lock_start' else lock_start end,
+    lock_end   = case when p_patch ? 'lock_end'   then p_patch->>'lock_end'   else lock_end end,
+    food_lock  = case when p_patch ? 'food_lock'  then p_patch->>'food_lock'  else food_lock end,
+    costs      = case when p_patch ? 'costs'      then p_patch->'costs'       else costs end,
+    note       = case when p_patch ? 'note'       then nullif(p_patch->>'note','') else note end,
+    updated_at = now()
+  where id = 1;
+  return 'ok';
+end $$;
+
+create function public.kashta_admin_clear(p_pin text, p_member text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare v text;
+begin
+  v := kashta_internal.verify(p_pin);
+  if v <> 'ok' then return v; end if;
+  if p_member = '*' then
+    delete from public.kashta_responses where true;
+  else
+    delete from public.kashta_responses where member_id = p_member;
+  end if;
+  return 'ok';
+end $$;
+
+revoke execute on function public.kashta_admin_check(text), public.kashta_admin_setup(text, text),
+  public.kashta_admin_save(text, jsonb), public.kashta_admin_clear(text, text) from public;
+grant execute on function public.kashta_admin_check(text), public.kashta_admin_setup(text, text),
+  public.kashta_admin_save(text, jsonb), public.kashta_admin_clear(text, text) to anon, authenticated;
+revoke execute on function kashta_internal.verify(text), kashta_internal.responses_guard() from public, anon, authenticated;
+
+-- Live updates on the page.
+alter publication supabase_realtime add table public.kashta_responses, public.kashta_state;

@@ -1,0 +1,37 @@
+# Kashta Pro Max
+
+A one-link invite page for the kashta. No sign-in: everyone taps their own face, ticks the
+slots they can make and votes on the food. Answers show up live for everybody.
+
+Live at https://mbineissa-glitch.github.io/watchlog/kashta/
+
+## What's where
+
+| File | What it holds |
+| --- | --- |
+| `content.js` | Members, dates, food options, rules and all wording in English, Arabic and Kuwaiti. Edit this to change the page. |
+| `app.js` | Draws the page, works out the plan and the packing list, talks to the database. |
+| `styles.css` | The look. |
+| `img/` | Team photos (`name.jpg` for the card, `name-face.jpg` for the small avatar) and last-kashta photos. |
+| `supabase-kashta.sql` | The database tables and rules, for reference. Already applied. |
+
+## How the plan is worked out
+
+The busiest slot wins. It then stretches over neighbouring slots that at least 60% of that
+crowd can also make, up to four slots. If the window includes an overnight slot it's an
+overnight trip, and the meal count, packing list and cost split all follow from that.
+The organizer can lock a time and a food choice, which overrides the votes.
+
+## Adding a member
+
+1. Add `img/<id>.jpg` (4:5 portrait) and `img/<id>-face.jpg` (square).
+2. Add an entry to `members` in `content.js`. The `id` is lowercase letters, digits or dashes.
+
+## Data and access
+
+Answers live in two tables in the watchlog Supabase project (`kashta_responses`,
+`kashta_state`). The public key can read and write answers and nothing else: it cannot
+delete, cannot change the plan, and cannot see watchlog data. Organizer actions go through
+PIN-checked database functions, with a lockout after eight wrong tries.
+
+Add `?demo` to the address to try the page with made-up answers that are never saved.

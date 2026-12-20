@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kashta Pro Max</title>
+<meta name="description" content="The most organized kashta ever. Pick your time, vote on the food, see who's in.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Kashta Pro Max">
+<meta property="og:description" content="The most organized kashta ever. Pick your time, vote on the food, see who's in.">
+<meta property="og:image" content="https://mbineissa-glitch.github.io/watchlog/kashta/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body>
+
+<header class="nav" id="nav">
+  <a class="nav-brand" href="#top">Kashta <span>Pro Max</span></a>
+  <div class="nav-right">
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="ar">عربي</button>
+      <button type="button" data-lang="kw">كويتي</button>
+    </div>
+    <a class="pill pill-sm" href="#rsvp" data-i18n="nav.rsvp">RSVP</a>
+  </div>
+</header>
+
+<main>
+
+<!-- Hero -->
+<section class="hero" id="top">
+  <canvas class="hero-sky" id="sky" aria-hidden="true"></canvas>
+  <div class="hero-copy">
+    <h1 class="hero-title"><span class="hero-word">Kashta</span> <span class="hero-word hero-word-2">Pro Max</span></h1>
+    <p class="hero-tag" data-i18n="hero.tag"></p>
+    <p class="hero-sub" data-i18n="hero.sub"></p>
+    <div class="hero-actions">
+      <a class="pill" href="#rsvp" data-i18n="hero.cta"></a>
+      <a class="link" href="#team" data-i18n="hero.cta2"></a>
+    </div>
+  </div>
+  <div class="hero-status" id="heroStatus" aria-live="polite"></div>
+</section>
+
+<div class="sadu" aria-hidden="true"></div>
+
+<!-- Spec row -->
+<section class="specs" id="specs" aria-label="At a glance"></section>
+
+<!-- Team -->
+<section class="section" id="team">
+  <div class="head">
+    <h2 data-i18n="team.title"></h2>
+    <p data-i18n="team.sub"></p>
+  </div>
+  <div class="rail" id="teamRail" tabindex="0"></div>
+  <div class="rail-nav">
+    <button type="button" class="round" id="teamPrev" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+    <button type="button" class="round" id="teamNext" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></button>
+  </div>
+</section>
+
+<!-- RSVP -->
+<section class="section" id="rsvp">
+  <div class="head">
+    <h2 data-i18n="rsvp.title"></h2>
+    <p data-i18n="rsvp.sub"></p>
+  </div>
+  <div class="wrap">
+    <div class="who" id="who"></div>
+    <div class="seg" id="weekendSeg" role="tablist"></div>
+    <div class="days" id="days"></div>
+    <div class="out-row" id="outRow"></div>
+  </div>
+</section>
+
+<!-- Plan -->
+<section class="section section-tight" id="plan">
+  <div class="head">
+    <h2 data-i18n="plan.title"></h2>
+    <p data-i18n="plan.sub"></p>
+  </div>
+  <div class="wrap"><div class="plan" id="planCard" aria-live="polite"></div></div>
+</section>
+
+<!-- Food -->
+<section class="section" id="food">
+  <div class="head">
+    <h2 data-i18n="food.title"></h2>
+    <p data-i18n="food.sub"></p>
+  </div>
+  <div class="wrap">
+    <div class="foods" id="foods"></div>
+  </div>
+</section>
+
+<!-- Packing list -->
+<section class="section" id="pack">
+  <div class="head">
+    <h2 data-i18n="pack.title"></h2>
+    <p data-i18n="pack.sub"></p>
+  </div>
+  <div class="wrap">
+    <p class="pack-for" id="packFor"></p>
+    <div class="pack" id="packList"></div>
+    <p class="fine" data-i18n="pack.est"></p>
+  </div>
+</section>
+
+<!-- Cost -->
+<section class="section section-tight" id="cost">
+  <div class="head">
+    <h2 data-i18n="cost.title"></h2>
+    <p data-i18n="cost.sub"></p>
+  </div>
+  <div class="wrap"><div class="cost" id="costCard" aria-live="polite"></div></div>
+</section>
+
+<!-- Location -->
+<section class="section" id="place">
+  <div class="head">
+    <h2 data-i18n="place.title"></h2>
+    <p data-i18n="place.sub"></p>
+  </div>
+  <div class="wrap">
+    <div class="place">
+      <div class="map">
+        <iframe title="Map" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
+          src="https://maps.google.com/maps?q=29.820841,47.991982&z=10&output=embed"></iframe>
+        <div class="map-pin" aria-hidden="true"></div>
+      </div>
+      <div class="place-side">
+        <p class="coords" dir="ltr">29.8208° N, 47.9920° E</p>
+        <div class="place-actions">
+          <a class="pill" id="mapsLink" target="_blank" rel="noopener" data-i18n="place.open"></a>
+          <button type="button" class="pill pill-ghost" id="copyCoords" data-i18n="place.copy"></button>
+        </div>
+        <div class="wx" id="wx" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Dress code -->
+<section class="section" id="dress">
+  <div class="head">
+    <h2 data-i18n="dress.title"></h2>
+    <p data-i18n="dress.sub"></p>
+  </div>
+  <div class="wrap"><div class="dress" id="dressGrid"></div></div>
+</section>
+
+<!-- Rules: one line at a time while you scroll -->
+<section class="rules" id="rules">
+  <div class="rules-track" id="rulesTrack">
+    <div class="rules-stage">
+      <h2 class="rules-title" data-i18n="rules.title"></h2>
+      <div class="rules-words" id="rulesWords"></div>
+      <div class="rules-dots" id="rulesDots" aria-hidden="true"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Last kashta -->
+<section class="section" id="last">
+  <div class="head">
+    <h2 data-i18n="last.title"></h2>
+    <p data-i18n="last.sub"></p>
+  </div>
+  <div class="rail rail-photos" id="lastRail" tabindex="0"></div>
+</section>
+
+</main>
+
+<div class="sadu" aria-hidden="true"></div>
+<footer class="foot">
+  <p class="foot-made" data-i18n="foot.made"></p>
+  <p data-i18n="foot.by"></p>
+  <button type="button" class="foot-admin" id="adminOpen" data-i18n="foot.admin"></button>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<dialog class="sheet" id="adminSheet" aria-labelledby="adminTitle">
+  <div class="sheet-bar">
+    <h3 id="adminTitle" data-i18n="admin.title"></h3>
+    <button type="button" class="round round-sm" id="adminClose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="sheet-body" id="adminBody"></div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
+<script src="content.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
