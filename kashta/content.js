@@ -11,16 +11,29 @@ window.KPM = {
   },
 
   // id must stay lowercase letters, digits or dashes: it is the key in the database.
+  // "short" is the label used in lists when two people share a first name. "tone" tints the monogram
+  // of anyone without a photo yet; "icon" is the big symbol on their card.
   members: [
     {
       id: "abdullah", photo: "img/abdullah.jpg", face: "img/abdullah-face.jpg",
       name: { en: "Abdullah Al-Hasawi", ar: "عبدالله الحساوي" },
-      first: { en: "Abdullah", ar: "عبدالله" },
+      first: { en: "Abdullah", ar: "عبدالله" }, short: { en: "Abdullah H.", ar: "عبدالله الحساوي" },
       role: { en: "The Engine", ar: "المحرّك", kw: "الماكينة" },
       line: {
         en: "Organizer. Without him this is a group chat asking “so, when?” until March.",
         ar: "المنظّم. بدونه نبقى في القروب نسأل «متى؟» إلى شهر مارس.",
         kw: "المنظّم. بدونه نتم بالقروب نسأل «متى؟» لين مارس."
+      }
+    },
+    {
+      id: "mohammad", photo: "img/mohammad.jpg", face: "img/mohammad-face.jpg",
+      name: { en: "Mohammad Bin Essa", ar: "محمد بن عيسى" },
+      first: { en: "Mohammad", ar: "محمد" }, short: { en: "Mohammad B.", ar: "محمد بن عيسى" },
+      role: { en: "The Private Banker", ar: "المصرفي الخاص", kw: "راعي البرايفت بانكنق" },
+      line: {
+        en: "The only one here who isn't in IT. Designed this page anyway.",
+        ar: "الوحيد هنا من خارج الـIT. ومع ذلك هو من صمّم هذه الصفحة.",
+        kw: "الوحيد اللي مو آي تي. ومع ذلك هو اللي صمّم هالصفحة."
       }
     },
     {
@@ -37,7 +50,7 @@ window.KPM = {
     {
       id: "salim", photo: "img/salim.jpg", face: "img/salim-face.jpg",
       name: { en: "Salim Al-Ma'touk", ar: "سالم المعتوق" },
-      first: { en: "Salim", ar: "سالم" },
+      first: { en: "Salim", ar: "سالم" }, short: { en: "Salim M.", ar: "سالم المعتوق" },
       role: { en: "The Farwa", ar: "الفروة" },
       line: {
         en: "Came dressed for Siberia. Turned out to be right.",
@@ -46,14 +59,58 @@ window.KPM = {
       }
     },
     {
-      id: "mohammad", photo: null, face: null,
-      name: { en: "Mohammad Bin Essa", ar: "محمد بن عيسى" },
-      first: { en: "Mohammad", ar: "محمد" },
-      role: { en: "The Business Guy", ar: "رجل الأعمال", kw: "راعي البزنس" },
+      id: "abdullah-r", photo: null, face: null, tone: "#e0b34f", icon: "🧱",
+      name: { en: "Abdullah Alrashdan", ar: "عبدالله الرشدان" },
+      first: { en: "Abdullah", ar: "عبدالله" }, short: { en: "Abdullah R.", ar: "عبدالله الرشدان" },
+      role: { en: "Lego", ar: "ليغو" },
       line: {
-        en: "The only one here who isn't in IT. Built this page anyway.",
-        ar: "الوحيد هنا من خارج الـIT. ومع ذلك هو من بنى هذه الصفحة.",
-        kw: "الوحيد اللي مو آي تي. ومع ذلك هو اللي سوّى هالصفحة."
+        en: "Answers to “Lego”. Will have the tent up before anyone finds the instructions.",
+        ar: "يُعرف بـ«ليغو». ينصب الخيمة قبل أن يجد أحد ورقة التعليمات.",
+        kw: "ينادونه «ليغو». يركّب الخيمة قبل لا أحد يلقى ورقة التعليمات."
+      }
+    },
+    {
+      id: "salem-o", photo: null, face: null, tone: "#e5896b", icon: "⏰",
+      name: { en: "Salem Al Omar", ar: "سالم العمر" },
+      first: { en: "Salem", ar: "سالم" }, short: { en: "Salem O.", ar: "سالم العمر" },
+      role: { en: "The Usual Suspect", ar: "المشتبه به الدائم", kw: "المتهم الأول" },
+      line: {
+        en: "Expected late, with a work story ready. The fine print was written with him in mind.",
+        ar: "المتوقع أن يصل متأخراً ومعه قصة عن العمل. البنود الصغيرة كُتبت وهو في البال.",
+        kw: "المتوقع يوصل متأخر ومعاه سالفة دوام. الكلام الصغير اللي تحت انكتب وهو بالبال."
+      }
+    },
+    {
+      id: "mohammed-k", photo: null, face: null, tone: "#b79ad9", icon: "🎙",
+      name: { en: "Mohammed AlKoumi", ar: "محمد الكومي" },
+      first: { en: "Mohammed", ar: "محمد" }, short: { en: "Mohammed K.", ar: "محمد الكومي" },
+      role: { en: "Head of Tarab", ar: "مدير الطرب", kw: "مسؤول الطرب" },
+      line: {
+        en: "Owns the morning playlist. Skip Umm Kulthum and you answer to him.",
+        ar: "صاحب قائمة الصباح. من يتخطّى أم كلثوم يتفاهم معه.",
+        kw: "راعي بلاي ليست الصبح. اللي يطوّف أم كلثوم يتفاهم وياه."
+      }
+    },
+    {
+      id: "mohammed-m", photo: null, face: null, tone: "#e08a5f", icon: "✳️",
+      name: { en: "Mohammed AlMutairi", ar: "محمد المطيري" },
+      first: { en: "Mohammed", ar: "محمد" }, short: { en: "Mohammed M.", ar: "محمد المطيري" },
+      role: { en: "The Claude Fan", ar: "عاشق Claude", kw: "مدمن Claude" },
+      line: {
+        en: "Claude's biggest fan. Yes, the banker built this page with it. No, he isn't over it.",
+        ar: "أكبر معجبي Claude. نعم، المصرفي بنى هذه الصفحة به. ولا، لم يتجاوز الموضوع بعد.",
+        kw: "أكبر معجب بـClaude. إي، راعي البنك سوّى هالصفحة فيه. ولا، للحين ما طاف الموضوع."
+      }
+    },
+    {
+      id: "abdulaziz", photo: null, face: null, tone: "#7fb0e6", icon: "🎮",
+      name: { en: "Abdulaziz Alsaeed", ar: "عبدالعزيز السعيد" },
+      first: { en: "Abdulaziz", ar: "عبدالعزيز" },
+      role: { en: "Player One", ar: "اللاعب الأول", kw: "بلاير ون" },
+      line: {
+        en: "Capcom loyalist. Approaches the grill like a boss fight.",
+        ar: "وفيّ لـCapcom. يتعامل مع الشواية كأنها معركة زعيم.",
+        kw: "ولاؤه لـCapcom. يتعامل ويا الشواية كأنها بوس فايت."
       }
     }
   ],
@@ -268,7 +325,7 @@ window.KPM = {
       "r5": "Shows", "r6": "Anime", "r7": "Movies and games", "r8": "Roasting whoever shows up late",
       "last.title": "Last time.", "last.sub": "Evidence that we can, in fact, grill.",
       "foot.made": "Designed in Kuwait. Assembled in the desert.",
-      "foot.by": "Built by Mohammad, the only business guy in the group.", "foot.admin": "Organizer",
+      "foot.by": "Designed by Mohammad, the only private banker in the group.", "foot.admin": "Organizer",
       "admin.title": "Organizer", "admin.pin": "Enter your PIN", "admin.enter": "Unlock",
       "admin.no": "Wrong PIN.", "admin.locked": "Too many tries. Wait 10 minutes.", "admin.unset": "No PIN yet. Open your setup link first.",
       "admin.setup": "Choose your organizer PIN", "admin.setupHint": "4 to 8 digits. This link works once.",
@@ -385,7 +442,7 @@ window.KPM = {
       "r5": "المسلسلات", "r6": "الأنمي", "r7": "الأفلام والألعاب", "r8": "المزح على من يتأخر",
       "last.title": "المرة الماضية.", "last.sub": "دليل على أننا نعرف نشوي فعلاً.",
       "foot.made": "صُمّم في الكويت. وتجمّع في البر.",
-      "foot.by": "من تنفيذ محمد، الوحيد من خارج الـIT في المجموعة.", "foot.admin": "المنظّم",
+      "foot.by": "من تصميم محمد، المصرفي الوحيد في المجموعة.", "foot.admin": "المنظّم",
       "admin.title": "المنظّم", "admin.pin": "أدخل الرمز", "admin.enter": "افتح",
       "admin.no": "الرمز غير صحيح.", "admin.locked": "محاولات كثيرة. انتظر 10 دقائق.", "admin.unset": "لا يوجد رمز بعد. افتح رابط الإعداد أولاً.",
       "admin.setup": "اختر رمز المنظّم", "admin.setupHint": "من 4 إلى 8 أرقام. الرابط يعمل مرة واحدة.",
@@ -487,7 +544,7 @@ window.KPM = {
       "r1": "سوالف الدوام", "r2": "الترقيات ومنو ترقّى", "r4": "«سؤال سريع عن التكت»", "r9": "الحيوانات",
       "r7": "الأفلام والقيمز", "r8": "الطقطقة على اللي يتأخر",
       "last.title": "الكشتة اللي طافت.", "last.sub": "دليل إننا نعرف نشوي صج.",
-      "foot.made": "تصمّم بالكويت. وتجمّع بالبر.", "foot.by": "سوّاها محمد، الوحيد اللي مو آي تي بالربع.",
+      "foot.made": "تصمّم بالكويت. وتجمّع بالبر.", "foot.by": "صمّمها محمد، الوحيد اللي مو آي تي بالربع.",
       "st.out": "مو ياي", "st.wait": "ناطرينه",
       "wa.wait": "ناطرين", "wa.noride": "للحين بدون سيارة", "wa.link": "رد هني", "wa.tbd": "للحين نصوّت"
     }

@@ -54,6 +54,7 @@
     return vars ? s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '') : s;
   }
   const L = o => (o ? (o[S.lang] ?? (S.lang === 'kw' ? o.ar : null) ?? o.en) : '');
+  const nick = m => L(m.short || m.first); // list label: told apart when two people share a first name
   const rtl = () => S.lang !== 'en';
   const locale = () => (S.lang === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn');
   const comma = () => (rtl() ? '، ' : ', ');
@@ -69,10 +70,10 @@
 
   /* ---------- Small pieces ---------- */
   function avatar(m, cls = 'av') {
-    const name = esc(L(m.first));
+    const name = esc(nick(m));
     return m.face
       ? `<img class="${cls}" src="${m.face}" alt="${name}" title="${name}" loading="lazy">`
-      : `<span class="${cls} av-mono" role="img" aria-label="${name}" title="${name}">${esc(L(m.first).slice(0, 1))}</span>`;
+      : `<span class="${cls} av-mono" ${m.tone ? `style="--tone:${m.tone}"` : ''} role="img" aria-label="${name}" title="${name}">${esc(L(m.first).slice(0, 1))}</span>`;
   }
   const stack = ids => (ids.length ? `<span class="stack">${ids.map(id => avatar(MEMBER[id])).join('')}</span>` : '');
   const check = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
@@ -407,7 +408,7 @@
 
     $('#teamRail').innerHTML = K.members.map(m => `
       <article class="card">
-        ${m.photo ? `<img src="${m.photo}" alt="${esc(L(m.name))}" loading="lazy">` : `<div class="card-mono" aria-hidden="true"><span>${esc(L(m.first).slice(0, 1))}</span></div>`}
+        ${m.photo ? `<img src="${m.photo}" alt="${esc(L(m.name))}" loading="lazy">` : `<div class="card-mono ${m.icon ? 'has-icon' : ''}" ${m.tone ? `style="--tone:${m.tone}"` : ''} aria-hidden="true"><span>${m.icon || esc(L(m.first).slice(0, 1))}</span></div>`}
         <div class="card-copy">
           <p class="card-role">${esc(L(m.role))}</p>
           <h3 class="card-name">${esc(L(m.name))}</h3>
@@ -496,7 +497,7 @@
       el.innerHTML = `<div class="who-me">${avatar(m)}<div><strong>${esc(t('who.as', { name: L(m.first) }))}</strong><button type="button" data-act="unwho">${esc(t('who.change'))}</button></div></div>`;
     } else {
       el.innerHTML = `<h3>${esc(t('who.title'))}</h3><p class="who-hint">${esc(t('who.hint'))}</p>
-        <div class="who-faces">${K.members.map(m => `<button type="button" class="face-btn" data-act="who" data-id="${m.id}">${avatar(m)}<span>${esc(L(m.first))}</span></button>`).join('')}</div>`;
+        <div class="who-faces">${K.members.map(m => `<button type="button" class="face-btn" data-act="who" data-id="${m.id}">${avatar(m)}<span>${esc(nick(m))}</span></button>`).join('')}</div>`;
     }
   }
 
@@ -556,7 +557,7 @@
     const out = K.members.filter(m => answerOf(m.id) && answerOf(m.id).is_out);
     const waiting = K.members.filter(m => !hasAnswered(m.id));
     const other = K.members.filter(m => hasAnswered(m.id) && !going.has(m.id) && isIn(m.id));
-    const person = (m, dim) => `<span class="person ${dim ? 'is-dim' : ''}">${avatar(m)}${esc(L(m.first))}</span>`;
+    const person = (m, dim) => `<span class="person ${dim ? 'is-dim' : ''}">${avatar(m)}${esc(nick(m))}</span>`;
     const row = (label, list, dim) => (list.length ? `<div class="people-row"><dt>${esc(label)}</dt><dd>${list.map(m => person(m, dim)).join('')}</dd></div>` : '');
     const food = win ? K.foods.find(f => f.id === win) : null;
     el.innerHTML = `
@@ -606,7 +607,7 @@
         ? `<div class="job-who">${avatar(m)}<div><strong>${esc(L(m.name))}</strong><small>${esc(sub)}</small></div></div>`
         : `<div class="job-who"><span class="av av-mono" aria-hidden="true">?</span><div><strong>${esc(t('jobs.none'))}</strong></div></div>`;
       const vote = role.vote ? `<div class="job-vote"><p>${esc(t('jobs.vote'))}</p><div class="cands">${K.members.filter(c => !FIXED.has(c.id)).map(c =>
-        `<button type="button" class="cand" aria-pressed="${me[role.vote] === c.id}" data-act="vote" data-role="${role.vote}" data-id="${c.id}">${avatar(c)}${esc(L(c.first))}${info.counts[c.id] ? `<b>${info.counts[c.id]}</b>` : ''}</button>`).join('')}</div></div>` : '';
+        `<button type="button" class="cand" aria-pressed="${me[role.vote] === c.id}" data-act="vote" data-role="${role.vote}" data-id="${c.id}">${avatar(c)}${esc(nick(c))}${info.counts[c.id] ? `<b>${info.counts[c.id]}</b>` : ''}</button>`).join('')}</div></div>` : '';
       return `<article class="job">
         <div class="job-top"><span class="job-icon" aria-hidden="true">${role.icon}</span><h3>${esc(t('role.' + role.id))}</h3><p class="job-desc">${esc(t('role.' + role.id + '.d'))}</p></div>
         ${who}${vote}
@@ -640,7 +641,7 @@
           : free > 0 ? `<button type="button" class="pill pill-sm" data-act="hop" data-id="${c.id}">${esc(t('rides.hop'))}</button>`
           : `<span class="tag tag-quiet">${esc(t('rides.full'))}</span>`;
         return `<article class="car ${isMine || on ? 'is-mine' : ''}">
-          <div class="car-top">${avatar(d)}<div class="grow"><strong>${esc(L(d.first))}</strong><small>${esc(seatsLabel(free))}</small></div>${btn}</div>
+          <div class="car-top">${avatar(d)}<div class="grow"><strong>${esc(nick(d))}</strong><small>${esc(seatsLabel(free))}</small></div>${btn}</div>
           <div class="seats">${c.pax.map(id => `<span class="seat">${avatar(MEMBER[id])}</span>`).join('')}${'<span class="seat seat-free"></span>'.repeat(Math.max(0, free))}</div>
         </article>`;
       }).join('')}</div>` : `<p class="rides-sum">${esc(t('rides.none'))}</p>`}
@@ -667,7 +668,7 @@
   function rideText(id, cars) {
     const r = rideOf(id, cars);
     if (!r) return null;
-    return r.driver ? { main: t('rides.driver'), sub: r.car.pax.length ? r.car.pax.map(p => L(MEMBER[p].first)).join(comma()) : seatsLabel(r.car.seats) } : { main: t('rides.with', { name: L(MEMBER[r.car.id].first) }), sub: '' };
+    return r.driver ? { main: t('rides.driver'), sub: r.car.pax.length ? r.car.pax.map(p => nick(MEMBER[p])).join(comma()) : seatsLabel(r.car.seats) } : { main: t('rides.with', { name: nick(MEMBER[r.car.id]) }), sub: '' };
   }
 
   function renderPass(plan, roles, cars) {
@@ -724,7 +725,7 @@
       cups: up(n * (sitDown + 2) / 25),
       plates: up(n * (sitDown + 1) / 25)
     };
-    const name = id => (id && MEMBER[id] ? L(MEMBER[id].first) : '');
+    const name = id => (id && MEMBER[id] ? nick(MEMBER[id]) : '');
     const holder = id => { const x = roles.find(r => r.role.id === id); return x && x.info.id; };
     const dyn = (prefix, list) => list.map(([k, qty]) => ({ id: prefix + '-' + k.slice(2), name: t(k), qty }));
     const gear = K.gear.map(g => ({ title: t(g.id), who: name(g.by), items: g.items.map(i => ({ id: i.id, name: L(i), sub: i.sub ? L(i.sub) : '', who: i.who || '' })) }));
@@ -1181,7 +1182,7 @@
     if (a === 'delcost') { d.costs.splice(Number(b.dataset.i), 1); renderAdminCosts(); }
     if (a === 'clear' || a === 'clearall') {
       const id = a === 'clear' ? b.dataset.id : '*';
-      if (!confirm(a === 'clear' ? t('admin.clearAsk', { name: L(MEMBER[id].first) }) : t('admin.clearAllAsk'))) return;
+      if (!confirm(a === 'clear' ? t('admin.clearAsk', { name: nick(MEMBER[id]) }) : t('admin.clearAllAsk'))) return;
       const ok = await adminCall('kashta_admin_clear', { p_member: id });
       if (ok && id === '*') { // the checklist ticks go too
         await Promise.all([...S.checks.values()].filter(c => c.done).map(c => backend.tick({ item: c.item, done: false, by_member: null }).catch(() => {})));
@@ -1205,7 +1206,7 @@
 
   function summary() {
     const plan = computePlan(), win = foodWinner(), roles = allRoles(), cars = carList();
-    const names = list => list.map(m => L(m.first)).join(comma());
+    const names = list => list.map(m => nick(m)).join(comma());
     const waiting = K.members.filter(m => !hasAnswered(m.id));
     const lines = ['🏕 *Kashta Pro Max*', ''];
     if (plan) {
@@ -1217,10 +1218,10 @@
     const food = K.foods.find(f => f.id === win);
     lines.push(`${food ? food.icon : '🍽'} ${t('wa.food')}: ${food ? t('food.' + food.id) : t('wa.tbd')}`);
     lines.push('', `🧰 ${t('wa.jobs')}`);
-    roles.forEach(({ role, info }) => lines.push(`${role.icon} ${t('role.' + role.id)}: ${info.id ? L(MEMBER[info.id].first) : t('wa.tbd')}`));
+    roles.forEach(({ role, info }) => lines.push(`${role.icon} ${t('role.' + role.id)}: ${info.id ? nick(MEMBER[info.id]) : t('wa.tbd')}`));
     if (cars.length) {
       lines.push('', `🚙 ${t('wa.cars')}`);
-      cars.forEach(c => lines.push(`${L(MEMBER[c.id].first)}: ${c.pax.length ? names(c.pax.map(p => MEMBER[p])) : seatsLabel(c.seats)}`));
+      cars.forEach(c => lines.push(`${nick(MEMBER[c.id])}: ${c.pax.length ? names(c.pax.map(p => MEMBER[p])) : seatsLabel(c.seats)}`));
       const stuck = (plan ? plan.going : []).filter(id => !rideOf(id, cars));
       if (stuck.length) lines.push(`${t('wa.noride')}: ${names(stuck.map(id => MEMBER[id]))}`);
     }

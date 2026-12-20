@@ -215,6 +215,8 @@ html[dir="rtl"] .card-line { line-height: 1.65; }
     radial-gradient(120% 80% at 50% 0%, #3a2f22 0%, #1b1712 55%, #121111 100%);
   font-size: clamp(120px, 34vw, 170px); font-weight: 700; line-height: 1;
 }
+.card-mono[style] { background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--tone) 34%, #17130f) 0%, #1b1712 58%, #121111 100%); }
+.card-mono.has-icon span { background: none; -webkit-text-fill-color: initial; font-size: .72em; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, .5)); }
 .card-mono span { background: var(--titanium); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: var(--sand-2); }
 .card-more { display: flex; flex-direction: column; justify-content: flex-end; padding: 22px; background: var(--tile); }
 .card-more::after { display: none; }
@@ -228,6 +230,7 @@ html[dir="rtl"] .card-line { line-height: 1.65; }
 /* ---------- Avatars ---------- */
 .av { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex: none; background: var(--tile-3); }
 .av-mono { display: inline-grid; place-items: center; font-size: .5em; font-weight: 700; color: #1b130a; background: var(--titanium); line-height: 1; }
+.av-mono[style] { background: linear-gradient(180deg, color-mix(in srgb, var(--tone) 45%, #fff) 0%, var(--tone) 58%, color-mix(in srgb, var(--tone) 62%, #000) 100%); }
 .av.av-mono { font-size: 12px; }
 .stack { display: inline-flex; align-items: center; }
 .stack .av { box-shadow: 0 0 0 2px var(--stack-bg, var(--tile-2)); }
