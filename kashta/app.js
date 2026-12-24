@@ -7,7 +7,8 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const params = new URLSearchParams(location.search);
-  const DEMO = params.has('demo');
+  const PREVIEW = window.KPM_PREVIEW || null; // set only by a preview copy of the page: runs like ?demo, nothing is sent anywhere
+  const DEMO = params.has('demo') || !!PREVIEW;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -31,7 +32,7 @@
 
   const S = {
     lang: ['en', 'ar', 'kw'].includes(params.get('lang')) ? params.get('lang') : (store.get('kpm-lang') || 'en'),
-    me: MEMBER[store.get('kpm-me')] ? store.get('kpm-me') : null,
+    me: PREVIEW && MEMBER[PREVIEW.me] ? PREVIEW.me : MEMBER[store.get('kpm-me')] ? store.get('kpm-me') : null,
     responses: new Map(),
     checks: new Map(),
     state: { costs: [] },
@@ -259,7 +260,7 @@
   function supaBackend() {
     if (!window.supabase) { // the library didn't load: show the page, and say so when something needs the data
       const down = async () => { throw new Error('Supabase library not loaded'); };
-      return { load: down, save: down, tick: down, rpc: down, listen() {}, iAm() {} };
+      return { load: down, save: down, tick: down, rpc: down, layouts: down, saveLayout: down, listen() {}, listenLayouts() {}, iAm() {} };
     }
     const client = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
@@ -290,6 +291,19 @@
         if (error) throw error;
         return data;
       },
+      async layouts() {
+        const { data, error } = await client.from('kashta_layouts').select('member_id,items,updated_at');
+        if (error) throw error;
+        return data;
+      },
+      async saveLayout(row) {
+        const { error } = await client.from('kashta_layouts').upsert(row, { onConflict: 'member_id' });
+        if (error) throw error;
+      },
+      // its own channel, so trouble here can never take the live answers down with it
+      listenLayouts(onChange) {
+        client.channel('kashta-layouts').on('postgres_changes', { event: '*', schema: 'public', table: 'kashta_layouts' }, onChange).subscribe();
+      },
       listen(onChange, onPresence) {
         channel = client.channel('kashta-live', { config: { presence: { key: Math.random().toString(36).slice(2) } } });
         ['kashta_responses', 'kashta_state', 'kashta_checks'].forEach(table => channel.on('postgres_changes', { event: '*', schema: 'public', table }, onChange));
@@ -311,7 +325,14 @@
     const checks = params.get('demo') === 'empty' ? [] : [{ item: 'lanterns', done: true, by_member: 'abdullah' }, { item: 'firepit', done: true, by_member: 'abdullah' }, { item: 'charcoal', done: true, by_member: 'saoud' }];
     let state = { lock_start: null, lock_end: null, food_lock: null, cook_lock: null, runner_lock: null, costs: [], note: null };
     let changed = () => {};
+    const lays = K.layout && params.get('demo') !== 'empty' ? [
+      { member_id: 'saoud', items: K.layout.sample('wall'), updated_at: '2026-12-24T13:20:00Z' },
+      { member_id: 'abdullah', items: K.layout.sample('row'), updated_at: '2026-12-24T12:05:00Z' }
+    ] : [];
     return {
+      async layouts() { return lays.map(l => ({ ...l })); },
+      async saveLayout(row) { const i = lays.findIndex(l => l.member_id === row.member_id), r = { ...row, updated_at: new Date().toISOString() }; if (i < 0) lays.push(r); else lays[i] = r; },
+      listenLayouts() {},
       async load() { return { responses: rows.map(r => ({ ...r })), state: { ...state }, checks: checks.map(c => ({ ...c })) }; },
       async save(row) {
         if (row.ride_with) {
@@ -459,11 +480,13 @@
     renderLive();
     if ($('#adminSheet').open) renderAdmin();
     if (window.KPM_GAMES_UI) window.KPM_GAMES_UI.render();
+    if (window.KPM_LAYOUT_UI) window.KPM_LAYOUT_UI.render();
   }
 
   /* ---------- Render: everything that follows the answers ---------- */
   function renderLive() {
     if (window.KPM_GAMES_UI) window.KPM_GAMES_UI.live();
+    if (window.KPM_LAYOUT_UI) window.KPM_LAYOUT_UI.live();
     const by = tally(), plan = computePlan(by), score = foodScore(), win = foodWinner(score), roles = allRoles(), cars = carList();
     renderHero();
     renderSpecs(plan);
@@ -1252,7 +1275,8 @@
 
   // The games (games-app.js) draw with the same pieces.
   window.KPM_APP = { S, K, C, $, $$, esc, t, L, nick, avatar, toast, store, params, DEMO, reduceMotion, rtl, SLOTS, MEMBER, weekday, dayMonth, lock, check, cross,
-    rpc: (fn, args) => backend.rpc(fn, args), openAdmin: () => openAdmin() };
+    rpc: (fn, args) => backend.rpc(fn, args), openAdmin: () => openAdmin(), askWho,
+    layouts: () => backend.layouts(), saveLayout: row => backend.saveLayout(row), listenLayouts: fn => backend.listenLayouts(fn) };
 
   /* ---------- Go ---------- */
   renderStatic();
@@ -1268,7 +1292,7 @@
   if (params.has('setup') || params.has('admin')) openAdmin();
 
   // Phones keep the page for a few minutes. When a newer build is published, reload once to pick it up.
-  const BUILD = 12;
+  const BUILD = 13;
   function checkBuild() {
     if (DEMO) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => {

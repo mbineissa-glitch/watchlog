@@ -38,8 +38,8 @@ The organizer can lock a time and a food choice, which overrides the votes.
 
 ## Data and access
 
-Answers live in three tables in the watchlog Supabase project (`kashta_responses`,
-`kashta_state`, `kashta_checks`). The public key can read and write answers and nothing else: it cannot
+Answers live in four tables in the watchlog Supabase project (`kashta_responses`,
+`kashta_state`, `kashta_checks`, and `kashta_layouts` for the camp layouts people save in the setup section). The public key can read and write answers and nothing else: it cannot
 delete, cannot change the plan, and cannot see watchlog data. Organizer actions go through
 PIN-checked database functions, with a lockout after eight wrong tries.
 
@@ -48,4 +48,10 @@ Add `?demo` to the address to try the page with made-up answers that are never s
 ## Publishing an update
 
 Bump the number in three places so open phones pick the new build up by themselves: `BUILD` in
-`app.js`, `version.json`, and the `?v=` on the three files in `index.html`.
+`app.js`, `version.json`, and the `?v=` on every file in `index.html`.
+
+## The setup planner
+
+`layout.js` holds the things you can place, the original plan and Claude's own layout; `layout-app.js` is the
+drag-and-drop board. Each person keeps one saved layout. Things only move after tapping "Rearrange", so
+scrolling past the board never drags anything.

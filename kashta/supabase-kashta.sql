@@ -282,3 +282,47 @@ begin
 end $$;
 
 alter publication supabase_realtime add table public.kashta_checks;
+
+-- ---------------------------------------------------------------------------------------------
+-- Camp layouts (the "setup" section): one row per person. Applied as migration kashta_layouts.
+-- ---------------------------------------------------------------------------------------------
+create table public.kashta_layouts (
+  member_id  text primary key check (member_id ~ '^[a-z][a-z0-9-]{1,30}$'),
+  items      jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.kashta_layouts enable row level security;
+revoke all on public.kashta_layouts from anon, authenticated;
+grant select, insert, update on public.kashta_layouts to anon, authenticated;
+create policy kashta_layouts_read   on public.kashta_layouts for select to anon, authenticated using (true);
+create policy kashta_layouts_insert on public.kashta_layouts for insert to anon, authenticated with check (true);
+create policy kashta_layouts_update on public.kashta_layouts for update to anon, authenticated using (true) with check (true);
+
+-- A layout is a short list of {t, x, y, r, v}: a known shape, a sane size, nothing else.
+create function kashta_internal.layouts_guard() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare el jsonb;
+begin
+  if tg_op = 'INSERT' and (select count(*) from public.kashta_layouts) >= 60 then
+    raise exception 'layout board is full';
+  end if;
+  if jsonb_typeof(new.items) is distinct from 'array'
+     or jsonb_array_length(new.items) < 1 or jsonb_array_length(new.items) > 80
+     or length(new.items::text) > 12000 then
+    raise exception 'bad layout';
+  end if;
+  for el in select value from jsonb_array_elements(new.items) loop
+    if jsonb_typeof(el) is distinct from 'object'
+       or jsonb_typeof(el -> 't') is distinct from 'string' or length(el ->> 't') > 12
+       or jsonb_typeof(el -> 'x') is distinct from 'number'
+       or jsonb_typeof(el -> 'y') is distinct from 'number' then
+      raise exception 'bad layout item';
+    end if;
+  end loop;
+  new.updated_at := now();
+  return new;
+end $$;
+create trigger kashta_layouts_guard before insert or update on public.kashta_layouts
+  for each row execute function kashta_internal.layouts_guard();
+
+alter publication supabase_realtime add table public.kashta_layouts;
